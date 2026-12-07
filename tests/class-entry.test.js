@@ -1,0 +1,117 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const SRC = path.join(__dirname, '..', 'yuketang-autopilot.user.js');
+const code = fs.readFileSync(SRC, 'utf8');
+
+function indexOf(needle) {
+  const i = code.indexOf(needle);
+  assert.notStrictEqual(i, -1, `源码里找不到：${needle}`);
+  return i;
+}
+
+// ---- 镜像规则（与源码规则一一对应；源码改动后文本断言会先失败）----
+const ENTRY_INCLUDE = /(?:进入课堂|去上课|进入直播|上课中|正在上课)/;
+const ENTRY_TEACHER = /(?:开始上课|创建课堂|开启授课|我要开课)/;
+const ENTRY_DENY = /(?:如何|怎么|帮助|说明|指南|教程|回放|历史|已结束|往期)/;
+function mirrorMatch(label, href) {
+  if (!label || label.length > 120) return false;
+  if (ENTRY_TEACHER.test(label) || ENTRY_DENY.test(label)) return false;
+  if (!ENTRY_INCLUDE.test(label)) return false;
+  if (href && !/\/lesson\//.test(href)) return false;
+  return true;
+}
+function mirrorCooldown(value) {
+  return Math.max(0, Math.min(600, Math.floor(Number(value) || 0)));
+}
+
+test('@match 精确包含长江雨课堂 v2/web 列表页', () => {
+  assert.match(code, /@match\s+https:\/\/changjiang\.yuketang\.cn\/v2\/web\/\*/);
+  assert.ok(!/@match\s+https:\/\/\*\.yuketang\.cn\/\*\s*$/m.test(code), '禁止泛匹配整站');
+});
+
+test('defaults 含 cooldown 与 dedupe，且面板有同名控件', () => {
+  assert.match(code, /cooldown:\s*60\b/);
+  assert.match(code, /dedupe:\s*['"]on['"]/);
+  assert.match(code, /id="cooldown"/);
+  assert.match(code, /id="dedupe"/);
+});
+
+test('保存设置时归一化冷却秒数与去重开关', () => {
+  assert.match(code, /next\.cooldown = clampSeconds\(next\.cooldown\);/);
+  assert.match(code, /next\.dedupe = next\.dedupe === ['"]off['"] \? ['"]off['"] : ['"]on['"];/);
+  assert.strictEqual(mirrorCooldown(60), 60);
+  assert.strictEqual(mirrorCooldown('30'), 30);
+  assert.strictEqual(mirrorCooldown(-1), 0);
+  assert.strictEqual(mirrorCooldown(9999), 600);
+});
+
+test('场景守卫：scan 与 schedule 入口都检查 lesson 页', () => {
+  const scan = indexOf('async function scan() {');
+  const scanGuard = indexOf('if (!isLessonPage() || !cfg.enabled || !cfg.baseUrl || !cfg.model || busy) return;');
+  const schedule = indexOf('function schedule() {');
+  const scheduleGuard = indexOf('if (!isLessonPage()) return;');
+  assert.ok(scan < scanGuard, 'scan 守卫必须在 scan 函数体内');
+  assert.ok(schedule < scheduleGuard, 'schedule 守卫必须在 schedule 函数体内');
+});
+
+test('答题监听器只在 lesson 页懒注册，列表页只跑开课心跳', () => {
+  const arm = indexOf('function armLesson() {');
+  const observer = indexOf('new MutationObserver(schedule).observe(document.body');
+  const scanInterval = indexOf('setInterval(scan, 1200);');
+  const heartbeat = indexOf('function heartbeat() {');
+  const watchdog = indexOf('setInterval(heartbeat, 1200);');
+  assert.ok(arm < observer && observer < scanInterval, '答题监听器必须在 armLesson 内');
+  assert.ok(heartbeat < watchdog, '心跳定义必须在注册之前');
+  assert.match(code, /if \(isLessonPage\(\)\) armLesson\(\);/);
+  assert.match(code, /if \(isClassListPage\(\)\) watchClassEntry\(\);/);
+});
+
+test('检测规则：允许信号、老师端排除、否定上下文、href 校验', () => {
+  assert.match(code, /const ENTRY_INCLUDE = \/\(\?:进入课堂\|去上课\|进入直播\|上课中\|正在上课\)\/;/);
+  assert.match(code, /const ENTRY_TEACHER = \/\(\?:开始上课\|创建课堂\|开启授课\|我要开课\)\/;/);
+  assert.match(code, /const ENTRY_DENY = \/\(\?:如何\|怎么\|帮助\|说明\|指南\|教程\|回放\|历史\|已结束\|往期\)\/;/);
+  assert.strictEqual(mirrorMatch('进入课堂', '/v2/lesson/123'), true);
+  assert.strictEqual(mirrorMatch('正在上课', '/v2/lesson/456'), true);
+  assert.strictEqual(mirrorMatch('开始上课', '/v2/lesson/123'), false, '老师端动词必须排除');
+  assert.strictEqual(mirrorMatch('如何进入课堂', '#help'), false, '帮助链接必须排除');
+  assert.strictEqual(mirrorMatch('进入课堂', '/web/help'), false, 'href 不含 /lesson/ 必须排除');
+  assert.strictEqual(mirrorMatch('历史回放', '/v2/lesson/1'), false, '回放必须排除');
+});
+
+test('「我听的课」tab 状态判定：存在时须激活，找不到 tab 时退回检测（老师端动词排除兜底）', () => {
+  const fn = indexOf('function matchClassEntry(');
+  const tabCheck = indexOf("if (!active) return null;");
+  assert.ok(fn < tabCheck, 'tab 激活检查必须在 matchClassEntry 内');
+  assert.match(code, /我听的课/);
+  assert.match(code, /is-active|aria-selected|'active'/, '需识别 Element UI 的 is-active 等激活样式');
+});
+
+test('cooldown 与去重在点击瞬间落盘（早于 click）', () => {
+  const persistCooldown = indexOf("GM_setValue('classEntryCooldownAt'");
+  const persistDedupe = indexOf("GM_setValue('enteredClassDays'");
+  const click = indexOf('hit.target.click();');
+  assert.ok(persistCooldown < click, 'cooldown 必须在点击前落盘');
+  assert.ok(persistDedupe < click, '去重标记必须在点击前落盘');
+  const watchdog = indexOf('async function watchClassEntry()');
+  assert.ok(watchdog < persistCooldown, '落盘必须在 watchdog 内');
+  assert.match(code, /if \(now < \(Number\(GM_getValue\('classEntryCooldownAt', 0\)\) \|\| 0\)\) return;/);
+});
+
+test('版本号与发布身份统一为 1.0.1', () => {
+  assert.match(code, /@version\s+1\.0\.1/);
+  assert.match(code, /const VERSION = '1\.0\.1';/);
+  assert.match(code, /class="ver">v1\.0\.1</);
+  assert.match(code, /@name\s+雨课堂自动作答 · 多模型版/);
+  assert.match(code, /@namespace\s+https:\/\/github\.com\/sunrise2471\/yuketang-autopilot/);
+  assert.match(code, /@author\s+sunrise2471/);
+  assert.ok(!code.includes('update.greasyfork.org/scripts/596603'), '不能保留上游更新地址');
+});
+
+test('发布包只保留一个 userscript 文件', () => {
+  const root = path.join(__dirname, '..');
+  const files = fs.readdirSync(root).filter(f => f.endsWith('.user.js'));
+  assert.deepStrictEqual(files, ['yuketang-autopilot.user.js']);
+});

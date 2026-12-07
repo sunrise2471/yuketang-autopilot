@@ -1,0 +1,10 @@
+{
+  "name": "yuketang-autopilot",
+  "version": "1.0.1",
+  "private": true,
+  "description": "雨课堂自动作答 · 多模型版 userscript",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --check yuketang-autopilot.user.js && node --test tests/*.test.js"
+  }
+}

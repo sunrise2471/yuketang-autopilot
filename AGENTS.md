@@ -1,0 +1,30 @@
+# yuketang-autopilot
+
+单文件 Tampermonkey userscript。入口与测试：
+
+- 真值源：`yuketang-autopilot.user.js`
+- 测试：`npm test`（= `node --check yuketang-autopilot.user.js` + `node --test tests/*.test.js`）
+
+## 发布约定
+
+- **只保留一个 `.user.js`**：不要再生成 ASCII 副本；测试 `class-entry.test.js` 会检查仓库根目录只有一个 userscript。
+- **版本号三处同步**：`@version`、`const VERSION`、面板 `.ver`；改一处忘两处测试会红。
+- **不要提交 API Key**：密钥只在面板填写，按 API 地址存 `cfg.keys`；导出配置时主动清空。
+- 上游基线在 `archive/v0.6.6.user.js`，仅存档，不建议安装。
+- `@downloadURL` / `@updateURL` 指向本仓库 main 分支的 `yuketang-autopilot.user.js`；发布新版本时保持路径不变。
+
+## 项目特有的坑
+
+- **面板会被雨课堂 Vue 清理**：面板挂 `document.body`，每秒检查 `host.isConnected`，不在就重新挂载。诊断"脚本不触发"时先确认脚本确实执行（篡改猴调试日志），再查面板是否被移除，不要误判为 `@match` 失效。
+- **多服务商密钥按 API 地址存**：`cfg.keys` 是 `{ [baseUrl]: key }`；切换服务商或手改地址时先 `stashKey()` 把旧地址的 key 写回，再加载新地址的 key。不要退回单一 `cfg.key` 逻辑。
+- **本地网关**：`@connect` 必须含 `127.0.0.1` / `localhost`；自定义域名首次请求篡改猴会弹授权。本机 magpie 网关在 `http://127.0.0.1:3425/v1`，无需鉴权，可用于实测。
+- **JSON mode 不是所有兼容接口都支持**：HTTP 400 且错误含 `response_format` / `json_object` 时去掉该字段重试；解析先剥代码围栏，再非贪婪提取第一个 `{...}`。
+- **推理模型会吃 token**：`content:null` + `finish_reason:length` 走"输出被截断"重试；`max_tokens` 1024 起步、2048 重试。测试按钮固定用 2048。
+- **只在长江雨课堂 v2 实测**：其它部署的 DOM 适配是硬编码，README 的宣称要收窄，不要写"支持所有雨课堂"。
+- **`hidden` 与布局类冲突**：CSS 里有 `.usageRow{display:flex}` 这类规则时，`[hidden]` 必须加 `!important` 才会隐藏。
+
+## 路标
+
+- 安装 / 配置 / 隐私 / 免责声明：`README.md`
+- 上游署名与修改清单：`CREDITS.md`
+- 开课自动进入的设计记录（历史）：`docs/class-entry-design.md`
