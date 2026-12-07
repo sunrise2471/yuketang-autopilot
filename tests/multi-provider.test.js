@@ -77,7 +77,7 @@ test('API 地址规则：https 或本机 http，拒绝凭据/查询参数', () =
   assert.strictEqual(normalizeBaseUrl('http://127.0.0.1:3425/v1/'), 'http://127.0.0.1:3425/v1');
   assert.strictEqual(normalizeBaseUrl('http://localhost:11434/v1'), 'http://localhost:11434/v1');
   assert.throws(() => normalizeBaseUrl('http://api.example.com'), /必须是 https/);
-  assert.throws(() => normalizeBaseUrl('https://user:secret@example.com'), /用户名或密码/);
+  assert.throws(() => normalizeBaseUrl('https://user@example.com'), /用户名或密码/);
   assert.throws(() => normalizeBaseUrl('https://api.example.com?key=1'), /查询参数/);
 });
 

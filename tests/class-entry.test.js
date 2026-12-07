@@ -90,8 +90,8 @@ test('「我听的课」tab 状态判定：存在时须激活，找不到 tab �
 });
 
 test('cooldown 与去重在点击瞬间落盘（早于 click）', () => {
-  const persistCooldown = indexOf("GM_setValue('classEntryCooldownAt'");
-  const persistDedupe = indexOf("GM_setValue('enteredClassDays'");
+  const persistCooldown = indexOf("GM_setValue('classEntryCooldownAt', now + cfg.cooldown * 1000)");
+  const persistDedupe = indexOf("GM_setValue('enteredClassDays', days.filter(d => d && d.date === today).slice(-7))");
   const click = indexOf('hit.target.click();');
   assert.ok(persistCooldown < click, 'cooldown 必须在点击前落盘');
   assert.ok(persistDedupe < click, '去重标记必须在点击前落盘');
@@ -100,10 +100,10 @@ test('cooldown 与去重在点击瞬间落盘（早于 click）', () => {
   assert.match(code, /if \(now < \(Number\(GM_getValue\('classEntryCooldownAt', 0\)\) \|\| 0\)\) return;/);
 });
 
-test('版本号与发布身份统一为 1.0.1', () => {
-  assert.match(code, /@version\s+1\.0\.1/);
-  assert.match(code, /const VERSION = '1\.0\.1';/);
-  assert.match(code, /class="ver">v1\.0\.1</);
+test('版本号与发布身份统一为 1.0.2', () => {
+  assert.match(code, /@version\s+1\.0\.2/);
+  assert.match(code, /const VERSION = '1\.0\.2';/);
+  assert.match(code, /class="ver">v1\.0\.2</);
   assert.match(code, /@name\s+雨课堂自动作答 · 多模型版/);
   assert.match(code, /@namespace\s+https:\/\/github\.com\/sunrise2471\/yuketang-autopilot/);
   assert.match(code, /@author\s+sunrise2471/);

@@ -43,18 +43,22 @@ test('保存设置时把输入归一化到 0~600 的整数', () => {
 
 test('等待发生在答案校验之后、填写答案之前', () => {
   const validated = indexOf("record('INFO', '答案结构校验通过');");
-  const wait = indexOf('await delay(minSeconds * 1000);');
+  const wait = indexOf('const deadline = Date.now() + minSeconds * 1000;');
   const filling = indexOf("setStage('填写答案');");
   assert.ok(validated < wait, '等待必须晚于答案校验');
   assert.ok(wait < filling, '等待必须早于填写答案');
 });
 
 test('等待时长等于配置秒数乘 1000，且为 0 时跳过', () => {
-  assert.match(code, /if \(minSeconds > 0\) \{[\s\S]*?await delay\(minSeconds \* 1000\);/);
+  assert.match(code, /if \(minSeconds > 0\) \{[\s\S]*?deadline = Date\.now\(\) \+ minSeconds \* 1000;/);
+});
+
+test('等待期间暂停可取消：暂停即中断等待，不留最长 10 分钟 busy', () => {
+  assert.match(code, /while \(Date\.now\(\) < deadline\) \{[\s\S]*?if \(epoch !== run \|\| !cfg\.enabled\) throw Error\('已暂停，取消等待'\);/);
 });
 
 test('等待结束后仍会复查题目是否变化', () => {
-  const wait = indexOf('await delay(minSeconds * 1000);');
+  const wait = indexOf('const deadline = Date.now() + minSeconds * 1000;');
   const recheck = indexOf("throw Error('页面或题目已变化，放弃过期答案');");
   assert.ok(wait < recheck, '等待后必须复查题目，避免把过期答案填进新题');
 });

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雨课堂自动作答 · 多模型版
 // @namespace    https://github.com/sunrise2471/yuketang-autopilot
-// @version      1.0.1
+// @version      1.0.2
 // @author       sunrise2471
 // @license      MIT
 // @description  监听雨课堂习题，调用兼容 OpenAI 接口的视觉模型，自动填写并提交；支持多服务商、开课自动进入与最短答题时间。
@@ -62,9 +62,10 @@
   let busy = false, epoch = 0, debounce, request = null;
   const attempts = new Map(), visited = new Map();
   let pendingItem = null;
-  const history = GM_getValue('submitted', []);
+  const rawHistory = GM_getValue('submitted', []);
+  const history = Array.isArray(rawHistory) ? rawHistory : [];
   const done = new Set(history);
-  const VERSION = '1.0.1';
+  const VERSION = '1.0.2';
   let stage = '待机', trace = '', sequence = 0, lastOutcome = '等待检测题目', lastOutcomeLevel = 'INFO';
   const host = document.createElement('div');
   host.id = 'yt-autopilot-panel';
@@ -84,14 +85,14 @@
     .stateTop{display:flex;align-items:center;gap:7px}.stateTop strong{font-size:13.5px;font-weight:600}.stateTop em{margin-left:auto;color:var(--muted);font-style:normal;font-size:11px;border:1px solid var(--border);border-radius:999px;padding:1px 7px;background:var(--surface)}
     .stateDot{width:8px;height:8px;border-radius:50%;background:#94a3b8;flex:none}.stateDot.running{background:var(--accent)}.stateDot.good{background:var(--success)}.stateDot.warn{background:var(--warn)}.stateDot.error{background:var(--danger)}
     .stateMessage{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.4;word-break:break-word}
-    .flow{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:10px}.flow span{height:3px;border-radius:3px;background:#e2e8f0;position:relative}.flow span::after{content:attr(data-label);position:absolute;top:6px;left:50%;transform:translateX(-50%);color:#94a3b8;font-size:10px;white-space:nowrap}.flow span.active{background:var(--accent)}.flow span.done{background:#93c5fd}
+    .flow{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:10px}.flow span{height:3px;border-radius:3px;background:#e2e8f0;position:relative}.flow span::after{content:attr(data-label);position:absolute;top:6px;left:50%;transform:translateX(-50%);color:#64748b;font-size:10px;white-space:nowrap}.flow span.active{background:var(--accent)}.flow span.done{background:#1e40af}
     .actions{display:flex;gap:8px;margin:10px 0}
     button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);padding:7px 10px;min-height:34px;transition:background-color .15s,border-color .15s,color .15s}button:hover{background:#f1f5f9}button:active{background:#e2e8f0}button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;flex:1}button.primary:hover{background:#1d4ed8}
     button.secondary{background:var(--surface)}button.danger{color:var(--danger);border-color:#fecaca;background:#fff}button.danger:hover{background:#fef2f2}
     .group{border-top:1px solid var(--border)}.group>summary{list-style:none;cursor:pointer;padding:10px 12px;font-size:12.5px;font-weight:600;color:#334155;display:flex;align-items:center;gap:6px}.group>summary::-webkit-details-marker{display:none}.group>summary::before{content:"›";color:var(--muted);font-size:14px;line-height:1;transition:transform .15s}.group[open]>summary::before{transform:rotate(90deg)}
     .groupBody{padding:0 12px 12px}
-    label{display:block;margin-top:9px;font-size:12px;font-weight:600;color:#334155}input,select{width:100%;margin-top:4px;padding:7px 8px;font:inherit;font-weight:400;color:var(--text);background:var(--surface);border:1px solid #cbd5e1;border-radius:8px;min-height:34px}input:hover,select:hover{border-color:#94a3b8}
+    label{display:block;margin-top:9px;font-size:12px;font-weight:600;color:#334155}input,select{width:100%;margin-top:4px;padding:7px 8px;font:inherit;font-weight:400;color:var(--text);background:var(--surface);border:1px solid #6b7280;border-radius:8px;min-height:34px}input:hover,select:hover{border-color:#94a3b8}
     small{display:block;margin-top:4px;color:var(--muted);font-size:11.5px;line-height:1.45;font-weight:400}
     .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row>*{flex:1}.row .auto{flex:0 0 auto}
     pre{white-space:pre-wrap;word-break:break-word;font:11.5px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;color:#334155;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:8px;max-height:160px;overflow:auto;margin:8px 0 0}#logHistory{max-height:280px}
@@ -104,7 +105,7 @@
     .disclaimer{display:block;padding:0 12px 12px;color:var(--muted);font-size:11px;line-height:1.45}
     @media (prefers-reduced-motion: reduce){*{transition:none!important}}
     </style><section>
-    <header id="dragHandle" title="拖动此处移动悬浮窗"><div class="brand"><h3>雨课堂自动答题</h3><span class="ver">v1.0.1</span><span id="status">等待配置</span></div><button id="mini" title="收起悬浮窗">收起</button></header>
+    <header id="dragHandle" title="拖动此处移动悬浮窗"><div class="brand"><h3>雨课堂自动答题</h3><span class="ver">v1.0.2</span><span id="status">等待配置</span></div><button id="mini" title="收起悬浮窗">收起</button></header>
     <div id="body">
       <div id="stateCard" role="status" aria-live="polite"><div class="stateTop"><span id="stateDot" class="stateDot"></span><strong id="stateLabel">等待配置</strong><em id="stateBadge">待命</em></div><div id="stateMessage" class="stateMessage">等待检测题目</div><div id="flow" class="flow"><span data-step="检测题目" data-label="检测"></span><span data-step="读取题目" data-label="读题"></span><span data-step="调用模型" data-label="生成"></span><span data-step="填写答案" data-label="填写"></span><span data-step="提交答案" data-label="提交"></span></div></div>
       <div class="actions"><button id="toggle" class="primary"></button><button id="scan" class="secondary">立即检测</button></div>
@@ -279,7 +280,8 @@
   };
   renderLogs(); record('INFO', `脚本启动 v${VERSION}；服务商=${cfg.provider}；地址=${cfg.baseUrl}；模型=${cfg.model}；自动答题=${cfg.enabled}`, '启动');
   const isLessonPage = () => /\/lesson\//.test(location.pathname);
-  const isClassListPage = () => /^https:\/\/changjiang\.yuketang\.cn\/v2\/web\//.test(location.href);
+  // 列表页判定排除 lesson 页：/v2/web/lesson/* 同时命中两个场景，会让答题与开课双场景并行。
+  const isClassListPage = () => /^https:\/\/changjiang\.yuketang\.cn\/v2\/web\//.test(location.href) && !isLessonPage();
   const visible = el => el instanceof HTMLElement && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[aria-hidden="true"]');
   const text = el => (el?.innerText || el?.textContent || '').replace(/\s+/g, ' ').trim();
   const all = (sel, root = document) => [...root.querySelectorAll(sel)].filter(visible);
@@ -291,6 +293,15 @@
   const controls = root => all('button,[role="button"],a,.el-button,.ant-btn,.submit-btn', root).filter(available);
   const button = (root, re) => controls(root).find(el => re.test(text(el)));
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // FNV-1a 32 位哈希：signature 只存 8 位十六进制，避免把长题干写进 submitted。
+  const hash = value => {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < value.length; i++) {
+      h ^= value.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0).toString(16).padStart(8, '0');
+  };
   const isLoopbackUrl = value => {
     try {
       const u = new URL(value);
@@ -398,10 +409,11 @@
     finally { $('importFile').value = ''; }
   };
   $('clearData').onclick = () => {
-    if (!confirm('确定清除本机答题记录与日志？API Key 和设置不会删除。')) return;
+    if (!confirm('确定清除本机答题记录、开课记录与日志？API Key 和设置不会删除。')) return;
     done.clear(); history.length = 0; attempts.clear(); visited.clear(); logs = [];
     GM_setValue('submitted', []); GM_setValue('diagnosticLogs', []);
-    renderLogs(); report('已清除答题记录与日志');
+    GM_setValue('enteredClassDays', []); GM_setValue('classEntryCooldownAt', 0);
+    renderLogs(); report('已清除答题记录、开课记录与日志');
   };
   $('toggle').onclick = () => {
     if (needsKey() && !cfg.key && !cfg.enabled) { $('settings').open = true; report('请先填写并保存 API Key'); return; }
@@ -474,7 +486,7 @@
     catch (e) { report(e.message, 'ERROR'); } finally { busy = false; request = null; setStage('待机'); }
   };
   function findRoot() {
-    if (cfg.root) return all(cfg.root)[0];
+    if (cfg.root) { const hit = all(cfg.root)[0]; if (hit) return hit; }
     const actual = all('.page-exercise,.page-subjective,.exercise__wrap,.exercise__container')[0];
     if (actual) return actual;
     const titles = all('div,span,h1,h2,h3,h4').filter(el => /^(?:单选题|多选题|选择题|填空题|主观题)(?:\s*\d+\s*分)?$/.test(text(el)));
@@ -490,7 +502,8 @@
   }
   function fields(root) {
     const exact = all('.blank__input', root);
-    const items = cfg.blank ? all(cfg.blank, root) : exact.length ? exact : all('textarea,input:not([type]),input[type="text"]', root);
+    const fallback = exact.length ? exact : all('textarea,input:not([type]),input[type="text"]', root);
+    const items = cfg.blank ? (all(cfg.blank, root).length ? all(cfg.blank, root) : fallback) : fallback;
     return items.filter(el => available(el) && !el.readOnly).sort((a,b) => Number(a.dataset.index || 0) - Number(b.dataset.index || 0));
   }
   function canAnswer(root) {
@@ -526,7 +539,7 @@
     // 控制按钮、倒计时不参与签名，避免后台请求期间的正常倒计时导致结果失效。
     const stable = prompt.replace(/\d{1,2}:\d{2}(?::\d{2})?/g,'').replace(/(?:剩余|倒计时)\s*\d+\s*秒/g,'');
     // 左侧活动项会在题目仍然打开时刷新，不能作为题目本身的稳定标识。
-    const signature = JSON.stringify([location.pathname, type, imageUrl ? new URL(imageUrl, location.href).pathname : stable, labels, count]);
+    const signature = hash(JSON.stringify([location.pathname, type, imageUrl ? new URL(imageUrl, location.href).pathname : stable, labels, count]));
     return { root, opts, payload, signature, imageUrl, path: location.pathname, activeKey: activeItemKey() };
   }
   function validate(answer, q) {
@@ -674,7 +687,12 @@
       if (minSeconds > 0) {
         setStage('等待答题');
         report(`最短答题时间：提交前等待 ${minSeconds} 秒`);
-        await delay(minSeconds * 1000);
+        // 分片等待并检查 epoch：暂停/取消时立即中断，不留最长 10 分钟的 busy 窗口。
+        const deadline = Date.now() + minSeconds * 1000;
+        while (Date.now() < deadline) {
+          if (epoch !== run || !cfg.enabled) throw Error('已暂停，取消等待');
+          await delay(Math.min(200, deadline - Date.now()));
+        }
       }
       const current = findRoot();
       if (epoch !== run || !cfg.enabled || !current || !canAnswer(current) || extract(current).signature !== signature) throw Error('页面或题目已变化，放弃过期答案');
@@ -717,18 +735,20 @@
       stillActive();
       record('INFO', '填写与选中状态验证通过');
       setStage('提交答案');
+      const SUBMIT_RE = /^(?:提交答案|确认提交|提交|确定|确认)(?:\s|$)/;
       let submit;
       for (let i=0; i<8; i++) {
         stillActive();
-        submit = cfg.submit ? all(cfg.submit, form).find(available) : button(form, /^(?:提交答案|确认提交|提交|确定|确认)(?:\s|$)/);
+        submit = cfg.submit ? (all(cfg.submit, form).find(available) || button(form, SUBMIT_RE)) : button(form, SUBMIT_RE);
         if (submit) break;
         await delay(150);
       }
       if (!submit) throw Error('未找到可用提交按钮，请配置提交选择器');
       submit.click();
       record('INFO', '已点击提交按钮，等待成功提示');
-      // 一次提交后锁定本题，避免网络慢或未识别成功提示时重复提交。
-      attempts.set(signature, {count:3,next:Infinity});
+      // 不立即永久锁定：成功提示未在检测窗口内出现时回滚尝试记录，
+      // 由题目状态（已提交/已结束时 canAnswer 为 false）防止重复提交。
+      let confirmed = false;
       for (let i=0; i<6; i++) {
         await delay(200);
         if (epoch !== run || location.pathname !== q.path) break;
@@ -740,9 +760,12 @@
         }
         const confirmation = all('[role="dialog"],.el-message-box,.ant-modal-confirm').find(el => /(?:是否|确定|确认).{0,12}提交/.test(text(el)));
         const yes = confirmation && button(confirmation, /^(?:确定|确认|确认提交)$/);
-        if (yes && i === 0) yes.click();
+        if (yes && !confirmed) { confirmed = true; yes.click(); }
       }
-      report(`已点击提交，未检测到成功提示；本题已锁定以避免重复提交。\n${JSON.stringify(answer)}`);
+      // 未确认成功：回滚本题并进入 60 秒提交冷却。冷却期内不会重复提交；
+      // 冷却结束后由题目状态（已提交/已结束时 canAnswer 为 false）拦截，未提交才重新处理。
+      attempts.set(signature, { count: 1, next: Date.now() + 60000 });
+      report(`已点击提交，未检测到成功提示；已回滚本题并进入 60 秒冷却，将按题目状态重新处理。\n${JSON.stringify(answer)}`);
       openNextQuestion();
     } catch (e) { report(e.message, epoch === run ? 'ERROR' : 'WARN'); }
     finally { busy = false; request = null; trace = ''; setStage('待机'); }
