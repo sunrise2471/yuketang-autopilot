@@ -23,12 +23,11 @@ function mirrorMatch(label, href) {
   if (href && !/\/lesson\//.test(href)) return false;
   return true;
 }
-function mirrorCooldown(value) {
+function mirrorSeconds(value) {
   return Math.max(0, Math.min(600, Math.floor(Number(value) || 0)));
 }
-function mirrorRefresh(value) {
-  return Math.max(0, Math.min(600, Math.floor(Number(value) || 0)));
-}
+function mirrorCooldown(value) { return mirrorSeconds(value); }
+function mirrorRefresh(value) { return mirrorSeconds(value); }
 
 test('@match 精确包含长江雨课堂 v2/web 列表页', () => {
   assert.match(code, /@match\s+https:\/\/changjiang\.yuketang\.cn\/v2\/web\/\*/);
@@ -44,7 +43,7 @@ test('defaults 含 cooldown 与 dedupe，且面板有同名控件', () => {
   assert.match(code, /id="entryRefresh"/);
 });
 
-test('保存设置时归一化冷却秒数与去重开关', () => {
+test('保存设置时归一化冷却秒数、刷新间隔与去重开关', () => {
   assert.match(code, /next\.cooldown = clampSeconds\(next\.cooldown\);/);
   assert.match(code, /next\.entryRefresh = clampSeconds\(next\.entryRefresh\);/);
   assert.match(code, /next\.dedupe = next\.dedupe === ['"]off['"] \? ['"]off['"] : ['"]on['"];/);
@@ -110,18 +109,24 @@ test('cooldown 与去重在点击瞬间落盘（早于 click）', () => {
   assert.match(code, /if \(now < \(Number\(GM_getValue\('classEntryCooldownAt', 0\)\) \|\| 0\)\) return;/);
 });
 
-test('未检测到开课入口时按 entryRefresh 间隔整页刷新，刷新前落盘时间戳防循环', () => {
+test('未检测到开课入口时按 entryRefresh 间隔整页刷新，落盘与守卫齐全', () => {
+  const boot = indexOf('let pageStartAt = Date.now();');
+  const bootReset = indexOf("if (refreshLast < pageStartAt) GM_setValue('classListRefreshAt', pageStartAt);");
   const watch = indexOf('async function watchClassEntry()');
   const hit = indexOf('const hit = matchClassEntry(document);');
   const noHit = indexOf('if (!hit) {');
+  const panelSkip = indexOf("if ($('settings').open) return;");
   const persist = indexOf("GM_setValue('classListRefreshAt', now);");
   const reload = indexOf('location.reload();');
   const watchdog = indexOf('setInterval(heartbeat, 1200);');
+  assert.ok(boot < bootReset, '启动时须以页面就绪时刻重置刷新基准');
   assert.ok(watch < hit && hit < noHit, '命中判定必须在 watchClassEntry 内');
-  assert.ok(noHit < persist && persist < reload, '落盘时间戳必须先于整页刷新');
+  assert.ok(noHit < panelSkip && panelSkip < persist, '面板打开须先跳过刷新，落盘须在刷新决策分支内');
+  assert.ok(persist < reload, '落盘时间戳必须先于整页刷新');
   assert.ok(reload < watchdog, '刷新逻辑必须在心跳注册之前');
   assert.match(code, /cfg\.entryRefresh > 0 && now - last >= cfg\.entryRefresh \* 1000/);
   assert.match(code, /const last = Number\(GM_getValue\('classListRefreshAt', 0\)\) \|\| 0;/);
+  assert.match(code, /try \{ GM_setValue\('classListRefreshAt', now\); \}\s*\n\s*catch \{ report\('刷新时间戳落盘失败，跳过本次刷新', 'ERROR'\); return; \}/);
 });
 
 test('版本号与发布身份统一为 1.0.3', () => {

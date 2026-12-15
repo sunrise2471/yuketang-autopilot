@@ -61,6 +61,13 @@
   }
   let cfg = migrateConfig(GM_getValue('config', {}));
   let busy = false, epoch = 0, debounce, request = null;
+  // 开课列表自动刷新的计时基准：以页面就绪时刻起算。脚本随页面重新执行后，
+  // 首次加载与慢加载（reload 后页面加载耗时超过刷新间隔）都不会立即连刷。
+  let pageStartAt = Date.now();
+  try {
+    const refreshLast = Number(GM_getValue('classListRefreshAt', 0)) || 0;
+    if (refreshLast < pageStartAt) GM_setValue('classListRefreshAt', pageStartAt);
+  } catch {}
   const attempts = new Map(), visited = new Map();
   let pendingItem = null;
   const rawHistory = GM_getValue('submitted', []);
@@ -822,10 +829,13 @@
     if (!hit) {
       // 列表是服务端渲染，开课入口不会自行出现在当前 DOM 里；
       // 到刷新间隔时整页刷新，让服务端重新返回最新课程列表。
-      // 刷新前落盘时间戳：脚本随页面重新执行，GM 值保留，间隔内不会再次刷新。
+      // 面板打开时跳过，避免刷新清掉用户未保存的输入；
+      // 计时基准由页面启动时重置为就绪时刻，间隔内不会再次刷新。
+      if ($('settings').open) return;
       const last = Number(GM_getValue('classListRefreshAt', 0)) || 0;
       if (cfg.entryRefresh > 0 && now - last >= cfg.entryRefresh * 1000) {
-        GM_setValue('classListRefreshAt', now);
+        try { GM_setValue('classListRefreshAt', now); }
+        catch { report('刷新时间戳落盘失败，跳过本次刷新', 'ERROR'); return; }
         report('未检测到开课入口，自动刷新页面拉取最新课程列表', 'INFO');
         location.reload();
       }
