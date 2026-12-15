@@ -1,5 +1,9 @@
 # 雨课堂自动作答 · 多模型版
 
+[![test](https://github.com/sunrise2471/yuketang-autopilot/actions/workflows/test.yml/badge.svg)](https://github.com/sunrise2471/yuketang-autopilot/actions/workflows/test.yml)
+[![release](https://img.shields.io/github/v/release/sunrise2471/yuketang-autopilot)](https://github.com/sunrise2471/yuketang-autopilot/releases)
+[![license](https://img.shields.io/github/license/sunrise2471/yuketang-autopilot)](LICENSE)
+
 一个 Tampermonkey userscript：监听雨课堂课堂页的新习题，调用兼容 OpenAI 接口的视觉模型，自动填写并提交；在「我听的课」列表页检测到开课入口时自动进入课堂。
 
 > 本项目基于 Greasy Fork 脚本 [596603](https://greasyfork.org/scripts/596603)（`雨课堂自动作答 · DeepSeek`）修改，保留 MIT 许可与上游署名。详见 [CREDITS.md](CREDITS.md)。
