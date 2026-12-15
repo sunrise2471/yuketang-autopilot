@@ -829,9 +829,10 @@
     if (!hit) {
       // 列表是服务端渲染，开课入口不会自行出现在当前 DOM 里；
       // 到刷新间隔时整页刷新，让服务端重新返回最新课程列表。
-      // 面板打开时跳过，避免刷新清掉用户未保存的输入；
+      // 仅在焦点落在面板上（正在面板里操作）时跳过，避免清掉未保存输入；
+      // 面板打开但焦点在页面时照常刷新，不漏开课。
       // 计时基准由页面启动时重置为就绪时刻，间隔内不会再次刷新。
-      if ($('settings').open) return;
+      if (document.activeElement === host) return;
       const last = Number(GM_getValue('classListRefreshAt', 0)) || 0;
       if (cfg.entryRefresh > 0 && now - last >= cfg.entryRefresh * 1000) {
         try { GM_setValue('classListRefreshAt', now); }

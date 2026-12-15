@@ -21,7 +21,7 @@
 - **JSON mode 不是所有兼容接口都支持**：HTTP 400 且错误含 `response_format` / `json_object` 时去掉该字段重试；解析先剥代码围栏，再非贪婪提取第一个 `{...}`。
 - **推理模型会吃 token**：`content:null` + `finish_reason:length` 走"输出被截断"重试；`max_tokens` 1024 起步、2048 重试。测试按钮固定用 2048。
 - **只在长江雨课堂 v2 实测**：其它部署的 DOM 适配是硬编码，README 的宣称要收窄，不要写"支持所有雨课堂"。
-- **列表页开课检测依赖刷新**：课程列表是服务端渲染，老师开课后入口不会自行出现在 DOM，`matchClassEntry` 只能扫已渲染元素。未命中时按 `entryRefresh`（默认 10 秒，面板可调，0 关闭）间隔整页 `location.reload()` 拉取最新列表；刷新前把时间戳落盘 `classListRefreshAt`，脚本启动时以页面就绪时刻（`pageStartAt`）重置基准——首次加载与慢加载（reload 后加载耗时超过间隔）都不会立即连刷。面板打开（`$('settings').open`）时跳过刷新，避免清掉未保存输入。改这条逻辑时同步改 `tests/class-entry.test.js` 的文本断言。
+- **列表页开课检测依赖刷新**：课程列表是服务端渲染，老师开课后入口不会自行出现在 DOM，`matchClassEntry` 只能扫已渲染元素。未命中时按 `entryRefresh`（默认 10 秒，面板可调，0 关闭）间隔整页 `location.reload()` 拉取最新列表；刷新前把时间戳落盘 `classListRefreshAt`，脚本启动时以页面就绪时刻（`pageStartAt`）重置基准——首次加载与慢加载（reload 后加载耗时超过间隔）都不会立即连刷。面板打开但焦点在页面时照常刷新，仅焦点落在面板上（正在面板里操作）时跳过，避免清掉未保存输入、也不漏开课。改这条逻辑时同步改 `tests/class-entry.test.js` 的文本断言。
 - **`hidden` 与布局类冲突**：CSS 里有 `.usageRow{display:flex}` 这类规则时，`[hidden]` 必须加 `!important` 才会隐藏。
 
 ## 路标

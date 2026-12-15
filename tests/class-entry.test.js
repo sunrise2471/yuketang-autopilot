@@ -115,7 +115,7 @@ test('未检测到开课入口时按 entryRefresh 间隔整页刷新，落盘与
   const watch = indexOf('async function watchClassEntry()');
   const hit = indexOf('const hit = matchClassEntry(document);');
   const noHit = indexOf('if (!hit) {');
-  const panelSkip = indexOf("if ($('settings').open) return;");
+  const panelSkip = indexOf('if (document.activeElement === host) return;');
   const persist = indexOf("GM_setValue('classListRefreshAt', now);");
   const reload = indexOf('location.reload();');
   const watchdog = indexOf('setInterval(heartbeat, 1200);');
