@@ -26,6 +26,9 @@ function mirrorMatch(label, href) {
 function mirrorCooldown(value) {
   return Math.max(0, Math.min(600, Math.floor(Number(value) || 0)));
 }
+function mirrorRefresh(value) {
+  return Math.max(0, Math.min(600, Math.floor(Number(value) || 0)));
+}
 
 test('@match 精确包含长江雨课堂 v2/web 列表页', () => {
   assert.match(code, /@match\s+https:\/\/changjiang\.yuketang\.cn\/v2\/web\/\*/);
@@ -35,17 +38,24 @@ test('@match 精确包含长江雨课堂 v2/web 列表页', () => {
 test('defaults 含 cooldown 与 dedupe，且面板有同名控件', () => {
   assert.match(code, /cooldown:\s*60\b/);
   assert.match(code, /dedupe:\s*['"]on['"]/);
+  assert.match(code, /entryRefresh:\s*10\b/);
   assert.match(code, /id="cooldown"/);
   assert.match(code, /id="dedupe"/);
+  assert.match(code, /id="entryRefresh"/);
 });
 
 test('保存设置时归一化冷却秒数与去重开关', () => {
   assert.match(code, /next\.cooldown = clampSeconds\(next\.cooldown\);/);
+  assert.match(code, /next\.entryRefresh = clampSeconds\(next\.entryRefresh\);/);
   assert.match(code, /next\.dedupe = next\.dedupe === ['"]off['"] \? ['"]off['"] : ['"]on['"];/);
   assert.strictEqual(mirrorCooldown(60), 60);
   assert.strictEqual(mirrorCooldown('30'), 30);
   assert.strictEqual(mirrorCooldown(-1), 0);
   assert.strictEqual(mirrorCooldown(9999), 600);
+  assert.strictEqual(mirrorRefresh(10), 10);
+  assert.strictEqual(mirrorRefresh('20'), 20);
+  assert.strictEqual(mirrorRefresh(-5), 0);
+  assert.strictEqual(mirrorRefresh(9999), 600);
 });
 
 test('场景守卫：scan 与 schedule 入口都检查 lesson 页', () => {
@@ -100,10 +110,24 @@ test('cooldown 与去重在点击瞬间落盘（早于 click）', () => {
   assert.match(code, /if \(now < \(Number\(GM_getValue\('classEntryCooldownAt', 0\)\) \|\| 0\)\) return;/);
 });
 
-test('版本号与发布身份统一为 1.0.2', () => {
-  assert.match(code, /@version\s+1\.0\.2/);
-  assert.match(code, /const VERSION = '1\.0\.2';/);
-  assert.match(code, /class="ver">v1\.0\.2</);
+test('未检测到开课入口时按 entryRefresh 间隔整页刷新，刷新前落盘时间戳防循环', () => {
+  const watch = indexOf('async function watchClassEntry()');
+  const hit = indexOf('const hit = matchClassEntry(document);');
+  const noHit = indexOf('if (!hit) {');
+  const persist = indexOf("GM_setValue('classListRefreshAt', now);");
+  const reload = indexOf('location.reload();');
+  const watchdog = indexOf('setInterval(heartbeat, 1200);');
+  assert.ok(watch < hit && hit < noHit, '命中判定必须在 watchClassEntry 内');
+  assert.ok(noHit < persist && persist < reload, '落盘时间戳必须先于整页刷新');
+  assert.ok(reload < watchdog, '刷新逻辑必须在心跳注册之前');
+  assert.match(code, /cfg\.entryRefresh > 0 && now - last >= cfg\.entryRefresh \* 1000/);
+  assert.match(code, /const last = Number\(GM_getValue\('classListRefreshAt', 0\)\) \|\| 0;/);
+});
+
+test('版本号与发布身份统一为 1.0.3', () => {
+  assert.match(code, /@version\s+1\.0\.3/);
+  assert.match(code, /const VERSION = '1\.0\.3';/);
+  assert.match(code, /class="ver">v1\.0\.3</);
   assert.match(code, /@name\s+雨课堂自动作答 · 多模型版/);
   assert.match(code, /@namespace\s+https:\/\/github\.com\/sunrise2471\/yuketang-autopilot/);
   assert.match(code, /@author\s+sunrise2471/);

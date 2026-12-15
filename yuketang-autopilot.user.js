@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雨课堂自动作答 · 多模型版
 // @namespace    https://github.com/sunrise2471/yuketang-autopilot
-// @version      1.0.2
+// @version      1.0.3
 // @author       sunrise2471
 // @license      MIT
 // @description  监听雨课堂习题，调用兼容 OpenAI 接口的视觉模型，自动填写并提交；支持多服务商、开课自动进入与最短答题时间。
@@ -38,7 +38,7 @@
     configVersion: CONFIG_VERSION,
     enabled: false, key: '', keys: {}, provider: 'deepseek',
     baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', minSeconds: 15,
-    cooldown: 60, dedupe: 'on',
+    cooldown: 60, dedupe: 'on', entryRefresh: 10,
     root: '', question: '', option: '', blank: '', submit: ''
   };
   const clampSeconds = value => Math.max(0, Math.min(600, Math.floor(Number(value) || 0)));
@@ -54,6 +54,7 @@
     next.key = next.keys[next.baseUrl] || next.key || '';
     next.minSeconds = clampSeconds(next.minSeconds);
     next.cooldown = clampSeconds(next.cooldown);
+    next.entryRefresh = clampSeconds(next.entryRefresh);
     next.dedupe = next.dedupe === 'off' ? 'off' : 'on';
     next.configVersion = CONFIG_VERSION;
     return next;
@@ -65,7 +66,7 @@
   const rawHistory = GM_getValue('submitted', []);
   const history = Array.isArray(rawHistory) ? rawHistory : [];
   const done = new Set(history);
-  const VERSION = '1.0.2';
+  const VERSION = '1.0.3';
   let stage = '待机', trace = '', sequence = 0, lastOutcome = '等待检测题目', lastOutcomeLevel = 'INFO';
   const host = document.createElement('div');
   host.id = 'yt-autopilot-panel';
@@ -105,7 +106,7 @@
     .disclaimer{display:block;padding:0 12px 12px;color:var(--muted);font-size:11px;line-height:1.45}
     @media (prefers-reduced-motion: reduce){*{transition:none!important}}
     </style><section>
-    <header id="dragHandle" title="拖动此处移动悬浮窗"><div class="brand"><h3>雨课堂自动答题</h3><span class="ver">v1.0.2</span><span id="status">等待配置</span></div><button id="mini" title="收起悬浮窗">收起</button></header>
+    <header id="dragHandle" title="拖动此处移动悬浮窗"><div class="brand"><h3>雨课堂自动答题</h3><span class="ver">v1.0.3</span><span id="status">等待配置</span></div><button id="mini" title="收起悬浮窗">收起</button></header>
     <div id="body">
       <div id="stateCard" role="status" aria-live="polite"><div class="stateTop"><span id="stateDot" class="stateDot"></span><strong id="stateLabel">等待配置</strong><em id="stateBadge">待命</em></div><div id="stateMessage" class="stateMessage">等待检测题目</div><div id="flow" class="flow"><span data-step="检测题目" data-label="检测"></span><span data-step="读取题目" data-label="读题"></span><span data-step="调用模型" data-label="生成"></span><span data-step="填写答案" data-label="填写"></span><span data-step="提交答案" data-label="提交"></span></div></div>
       <div class="actions"><button id="toggle" class="primary"></button><button id="scan" class="secondary">立即检测</button></div>
@@ -121,6 +122,7 @@
       <details id="automation" class="group"><summary>答题与开课</summary><div class="groupBody">
         <label>最短答题时间（秒）<input id="minSeconds" type="number" min="0" max="600" step="1"></label><small>拿到答案后固定等待这么多秒再填写提交，避免刚出题就作答；0 表示不等待。</small>
         <label>开课检测冷却（秒）<input id="cooldown" type="number" min="0" max="600" step="1"></label><small>点击进入课堂后，冷却期内不再检测开课入口。</small>
+        <label>开课列表刷新间隔（秒）<input id="entryRefresh" type="number" min="0" max="600" step="1"></label><small>未检测到开课入口时，每隔此间隔自动刷新页面，拉取最新课程列表（类似手动刷新网页）；0 表示不自动刷新。</small>
         <label>同课当天去重<select id="dedupe"><option value="on">开启</option><option value="off">关闭</option></select></label>
       </div></details>
       <details id="selectors" class="group"><summary>页面适配</summary><div class="groupBody">
@@ -371,6 +373,7 @@
       if (next.key) next.keys[next.baseUrl] = next.key; else delete next.keys[next.baseUrl];
       next.minSeconds = clampSeconds(next.minSeconds);
       next.cooldown = clampSeconds(next.cooldown);
+      next.entryRefresh = clampSeconds(next.entryRefresh);
       next.dedupe = next.dedupe === 'off' ? 'off' : 'on';
       next.configVersion = CONFIG_VERSION;
       stop(); cfg = next; lastBaseUrl = next.baseUrl; attempts.clear(); GM_setValue('config', cfg); report('设置已保存'); refresh();
@@ -816,7 +819,18 @@
     const now = Date.now();
     if (now < (Number(GM_getValue('classEntryCooldownAt', 0)) || 0)) return;
     const hit = matchClassEntry(document);
-    if (!hit) return;
+    if (!hit) {
+      // 列表是服务端渲染，开课入口不会自行出现在当前 DOM 里；
+      // 到刷新间隔时整页刷新，让服务端重新返回最新课程列表。
+      // 刷新前落盘时间戳：脚本随页面重新执行，GM 值保留，间隔内不会再次刷新。
+      const last = Number(GM_getValue('classListRefreshAt', 0)) || 0;
+      if (cfg.entryRefresh > 0 && now - last >= cfg.entryRefresh * 1000) {
+        GM_setValue('classListRefreshAt', now);
+        report('未检测到开课入口，自动刷新页面拉取最新课程列表', 'INFO');
+        location.reload();
+      }
+      return;
+    }
     const key = hit.href || hit.label;
     const today = new Date().toLocaleDateString('sv-SE');
     if (cfg.dedupe !== 'off') {
