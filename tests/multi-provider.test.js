@@ -96,15 +96,19 @@ test('请求地址由 baseUrl 拼接，不再写死 DeepSeek', () => {
 });
 
 test('鉴权头可选：本地网关无 key 时不发送 Authorization', () => {
-  assert.ok(code.includes('if (cfg.key) headers.Authorization = `Bearer ${cfg.key}`;'));
-  assert.ok(!code.includes("Authorization: `Bearer ${cfg.key}`"));
+  assert.ok(code.includes("const activeKey = () => (cfg.keys || {})[cfg.baseUrl] || '';"));
+  assert.ok(code.includes('const key = activeKey();'));
+  assert.ok(code.includes('if (key) headers.Authorization = `Bearer ${key}`;'));
+  assert.ok(!code.includes('Authorization: `Bearer ${cfg.key}`'));
 });
 
 test('JSON mode 不支持时自动降级为文本解析', () => {
   assert.ok(code.includes('if (res.status === 400 && jsonMode)'));
   assert.ok(code.includes('api(messages, maxTokens, false)'));
   assert.match(code, /response_format\|json_object\|response format/);
-  assert.ok(code.includes("normalized.match(/\\{[\\s\\S]*?\\}/)"), '需从文本中提取 JSON 对象');
+  assert.ok(code.includes('function extractJson(text)'), '需有括号配对的 JSON 提取器');
+  assert.ok(code.includes('result = extractJson(normalized)'), '需从文本中提取 JSON 对象');
+  assert.ok(!code.includes('normalized.match(/\\{[\\s\\S]*?\\}/)'), '非贪婪正则不得回来');
 });
 
 test('开课与答题守卫不再把 key 当必要条件', () => {
@@ -140,7 +144,7 @@ test('配置迁移会夹紧秒数并规范去重开关', () => {
 
 test('导出配置不含密钥，导入不覆盖本机密钥表', () => {
   assert.ok(code.includes("const data = { ...cfg, key: '', keys: {}, exportedAt: new Date().toISOString() };"));
-  assert.ok(code.includes("next.key = '';"));
+  assert.ok(code.includes("next.key = next.keys[next.baseUrl] || '';"), '导入文件里的 key 不得生效，只能取本机密钥表');
   assert.ok(code.includes("next.keys = { ...(cfg.keys || {}) };"));
   assert.ok(code.includes('id="exportConfig"') && code.includes('id="importConfig"') && code.includes('id="clearData"'));
 });

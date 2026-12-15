@@ -98,12 +98,13 @@ test('「我听的课」tab 状态判定：存在时须激活，找不到 tab �
   assert.match(code, /is-active|aria-selected|'active'/, '需识别 Element UI 的 is-active 等激活样式');
 });
 
-test('cooldown 与去重在点击瞬间落盘（早于 click）', () => {
+test('cooldown 与去重只在点击成功后落盘', () => {
+  const click = indexOf('hit.target.click();');
   const persistCooldown = indexOf("GM_setValue('classEntryCooldownAt', now + cfg.cooldown * 1000)");
   const persistDedupe = indexOf("GM_setValue('enteredClassDays', days.filter(d => d && d.date === today).slice(-7))");
-  const click = indexOf('hit.target.click();');
-  assert.ok(persistCooldown < click, 'cooldown 必须在点击前落盘');
-  assert.ok(persistDedupe < click, '去重标记必须在点击前落盘');
+  assert.ok(click < persistCooldown, 'cooldown 必须在点击成功后落盘');
+  assert.ok(click < persistDedupe, '去重标记必须在点击成功后落盘');
+  assert.match(code, /catch \(e\) \{\s*busy = false;/, '点击失败必须回滚 busy 且不落盘');
   const watchdog = indexOf('async function watchClassEntry()');
   assert.ok(watchdog < persistCooldown, '落盘必须在 watchdog 内');
   assert.match(code, /if \(now < \(Number\(GM_getValue\('classEntryCooldownAt', 0\)\) \|\| 0\)\) return;/);

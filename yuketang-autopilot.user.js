@@ -60,6 +60,9 @@
     return next;
   }
   let cfg = migrateConfig(GM_getValue('config', {}));
+  // 活动 Key 的唯一来源：按当前 API 地址取。cfg.key 只作旧配置镜像，
+  // 运行时判断一律走这里，避免两份状态漂移（导入配置后必须再保存一次才可用的 bug）。
+  const activeKey = () => (cfg.keys || {})[cfg.baseUrl] || '';
   let busy = false, epoch = 0, debounce, request = null;
   // 开课列表自动刷新的计时基准：以页面就绪时刻起算。脚本随页面重新执行后，
   // 首次加载与慢加载（reload 后页面加载耗时超过刷新间隔）都不会立即连刷。
@@ -205,7 +208,8 @@
   });
   function redact(value) {
     let result = String(value ?? '');
-    for (const secret of [cfg.key, $('key')?.value]) if (secret) result = result.split(secret).join('[密钥已隐藏]');
+    const secrets = new Set([activeKey(), ...Object.values(cfg.keys || {}), $('key')?.value].filter(Boolean));
+    for (const secret of secrets) result = result.split(secret).join('[密钥已隐藏]');
     return result.replace(/sk-[a-zA-Z0-9_-]+/gi, '[密钥已隐藏]')
       .replace(/Bearer\s+[^\s"',;]+/gi, 'Bearer [已隐藏]')
       .replace(/data:image\/[^\s"']+/gi, '[图片数据已隐藏]')
@@ -227,7 +231,7 @@
   function renderState() {
     const current = flowStages.indexOf(stage);
     let label = stage, badge = '处理中', mode = 'running';
-    if ((needsKey() && !cfg.key) || !cfg.baseUrl || !cfg.model) { label = '等待配置'; badge = '待命'; mode = 'idle'; }
+    if ((needsKey() && !activeKey()) || !cfg.baseUrl || !cfg.model) { label = '等待配置'; badge = '待命'; mode = 'idle'; }
     else if (!cfg.enabled && !busy) { label = '已暂停'; badge = '暂停'; mode = 'idle'; }
     else if (stage === '待机') { label = lastOutcomeLevel === 'ERROR' ? '需要处理' : '正在监听'; badge = lastOutcomeLevel === 'ERROR' ? '错误' : '监听'; mode = lastOutcomeLevel === 'ERROR' ? 'error' : lastOutcomeLevel === 'WARN' ? 'warn' : lastOutcome.includes('成功') ? 'good' : 'running'; }
     $('stateLabel').textContent = label;
@@ -366,7 +370,7 @@
   };
   refresh();
   updateUsageRow();
-  if ((needsKey() && !cfg.key) || !cfg.model) $('settings').open = true;
+  if ((needsKey() && !activeKey()) || !cfg.model) $('settings').open = true;
   $('mini').onclick = () => setMinimized(!$('body').hidden);
   $('save').onclick = () => {
     const next = { ...cfg };
@@ -404,8 +408,8 @@
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('配置文件必须是 JSON 对象');
       const next = migrateConfig(raw);
       next.enabled = cfg.enabled;
-      next.key = '';
       next.keys = { ...(cfg.keys || {}) };
+      next.key = next.keys[next.baseUrl] || '';
       if (!next.model) throw Error('配置缺少模型名称');
       next.baseUrl = normalizeBaseUrl(next.baseUrl);
       for (const k of ['root','question','option','blank','submit']) if (next[k]) document.querySelector(next[k]);
@@ -426,11 +430,34 @@
     renderLogs(); report('已清除答题记录、开课记录与日志');
   };
   $('toggle').onclick = () => {
-    if (needsKey() && !cfg.key && !cfg.enabled) { $('settings').open = true; report('请先填写并保存 API Key'); return; }
+    if (needsKey() && !activeKey() && !cfg.enabled) { $('settings').open = true; report('请先填写并保存 API Key'); return; }
     stop(); cfg.enabled = !cfg.enabled; GM_setValue('config', cfg); report(cfg.enabled ? '已开启自动答题' : '已暂停自动答题'); refresh(); schedule();
   };
   $('scan').onclick = () => { if (!cfg.enabled) report('请先开启自动答题'); else schedule(); };
   GM_registerMenuCommand('打开自动答题设置', () => { $('body').hidden = false; $('settings').open = true; });
+  // 从混有说明文字的模型输出里取出第一个完整 JSON 对象：按括号配对 +
+  // 字符串转义感知扫描，JSON.parse 验证成功才算数。
+  // 非贪婪正则 /\{[\s\S]*?\}/ 会在第一个 } 截断嵌套对象，完整回答被丢弃。
+  function extractJson(text) {
+    for (let start = text.indexOf('{'); start >= 0; start = text.indexOf('{', start + 1)) {
+      let depth = 0, inStr = false, esc = false;
+      for (let i = start; i < text.length; i++) {
+        const ch = text[i];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (ch === '\\') esc = true;
+          else if (ch === '"') inStr = false;
+          continue;
+        }
+        if (ch === '"') inStr = true;
+        else if (ch === '{') depth++;
+        else if (ch === '}' && --depth === 0) {
+          try { return JSON.parse(text.slice(start, i + 1)); } catch { break; }
+        }
+      }
+    }
+    throw Error('API 未返回完整、有效的 JSON');
+  }
   function api(messages, maxTokens = 1024, jsonMode = true) {
     const started = Date.now();
     const url = `${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`;
@@ -438,7 +465,8 @@
     return new Promise((resolve, reject) => {
       const fail = message => { record('ERROR', `${message}；耗时=${Date.now()-started}ms`, 'API'); reject(Error(message)); };
       const headers = { 'Content-Type': 'application/json' };
-      if (cfg.key) headers.Authorization = `Bearer ${cfg.key}`;
+      const key = activeKey();
+      if (key) headers.Authorization = `Bearer ${key}`;
       const payload = { model: cfg.model, messages, max_tokens: maxTokens, stream: false };
       if (jsonMode) payload.response_format = { type: 'json_object' };
       request = GM_xmlhttpRequest({
@@ -470,11 +498,7 @@
             const normalized = String(content).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
             let result;
             try { result = JSON.parse(normalized); }
-            catch {
-              const match = normalized.match(/\{[\s\S]*?\}/);
-              if (!match) throw Error('API 未返回完整、有效的 JSON');
-              result = JSON.parse(match[0]);
-            }
+            catch { result = extractJson(normalized); }
             if (finish === 'length') record('WARN', '模型达到输出上限，但已返回完整 JSON，继续处理', 'API');
             record('INFO', `JSON 解析成功；finish_reason=${finish || '未知'}`, 'API');
             resolve(result);
@@ -490,7 +514,7 @@
   }
   $('test').onclick = async () => {
     if (busy) return report('正在处理题目，请稍后测试');
-    if (needsKey() && !cfg.key) return report('请先保存 API Key');
+    if (needsKey() && !activeKey()) return report('请先保存 API Key');
     busy = true; setStage('调用模型');
     try { await api([{role:'user',content:'Return JSON: {"ok":true}'}], 2048); report('API 连接成功'); }
     catch (e) { report(e.message, 'ERROR'); } finally { busy = false; request = null; setStage('待机'); }
@@ -539,7 +563,8 @@
     const raw = text(root);
     const opts = options(root);
     const title = cfg.question ? all(cfg.question, root)[0] : all('[class*="question-title"],[class*="questionTitle"],[class*="subject-title"],[class*="stem"]', root)[0];
-    const image = root.matches('.page-exercise,.page-subjective') ? root.querySelector('.slide__wrap > img.cover') : null;
+    // 自定义 root 也要能取到题图：不再要求 root 自身带练习页类名。
+    const image = root.querySelector('.slide__wrap > img.cover') || root.querySelector('img.cover');
     const imageUrl = image?.currentSrc || image?.src || '';
     const prompt = text(title) || (imageUrl ? '请阅读附图中的题目并作答。' : '') || raw.replace(/(?:作答已结束|开始作答|提交答案|确认提交|作答|提交)/g, '').trim();
     const type = root.matches('.page-subjective') || /主观题/.test(raw) || /\/subjective\//.test(location.pathname) ? 'subjective' : root.querySelector('.blanks__wrap') || /填空题/.test(raw) || /\/blank\//.test(location.pathname) ? 'blank' : /多选题/.test(raw) || opts.some(el => el.matches('[role="checkbox"],input[type="checkbox"]') || el.querySelector('input[type="checkbox"]')) ? 'multiple' : 'single';
@@ -588,11 +613,12 @@
       return problem && !problem.classList.contains('complete') && /未完成|未作答/.test(text(item)) && !item.classList.contains('active');
     }).sort((a, b) => Number(a.dataset.index || Infinity) - Number(b.dataset.index || Infinity));
     const next = candidates.find(item => Date.now() - (visited.get(itemKey(item)) || 0) > 15000);
-    if (!next) return;
+    if (!next || !next.isConnected) return;
     const key = itemKey(next);
+    next.click();
+    // 点击发出后才记冷却：脱离 DOM 或点击抛错的节点不该被当成“已尝试”。
     visited.set(key, Date.now());
     pendingItem = { key, openedAt: Date.now() };
-    next.click();
     report(`正在打开未完成历史题（第 ${next.dataset.index || '?'} 项）`, 'INFO');
   }
   function imageData(url) {
@@ -844,20 +870,29 @@
     }
     const key = hit.href || hit.label;
     const today = new Date().toLocaleDateString('sv-SE');
+    let days = [], bucket = null;
     if (cfg.dedupe !== 'off') {
-      let days = GM_getValue('enteredClassDays', []);
+      days = GM_getValue('enteredClassDays', []);
       if (!Array.isArray(days)) days = [];
-      let bucket = days.find(d => d && d.date === today);
-      if (!bucket) { bucket = { date: today, keys: [] }; days.push(bucket); }
+      bucket = days.find(d => d && d.date === today) || { date: today, keys: [] };
       if (bucket.keys.includes(key)) return;
+    }
+    if (!hit.target.isConnected) return;
+    busy = true;
+    record('INFO', `检测到开课：${hit.label.slice(0, 80)}，正在进入`, '开课');
+    try { hit.target.click(); }
+    catch (e) {
+      busy = false;
+      record('ERROR', `进入课堂点击失败：${e.message}`, '开课');
+      return;
+    }
+    // 点击成功后才落 cooldown 与当天去重：失败不该让这个入口当天再也进不去。
+    GM_setValue('classEntryCooldownAt', now + cfg.cooldown * 1000);
+    if (cfg.dedupe !== 'off') {
+      if (!days.includes(bucket)) days.push(bucket);
       bucket.keys.push(key);
       GM_setValue('enteredClassDays', days.filter(d => d && d.date === today).slice(-7));
     }
-    busy = true;
-    GM_setValue('classEntryCooldownAt', now + cfg.cooldown * 1000);
-    record('INFO', `检测到开课：${hit.label.slice(0, 80)}，正在进入`, '开课');
-    hit.target.click();
-    // cooldown 已在点击前落盘，重复进入由 cooldown + 当天去重共同防止。
     setTimeout(() => { busy = false; }, 5000);
   }
 
