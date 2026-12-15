@@ -129,10 +129,10 @@ test('未检测到开课入口时按 entryRefresh 间隔整页刷新，落盘与
   assert.match(code, /try \{ GM_setValue\('classListRefreshAt', now\); \}\s*\n\s*catch \{ report\('刷新时间戳落盘失败，跳过本次刷新', 'ERROR'\); return; \}/);
 });
 
-test('版本号与发布身份统一为 1.0.3', () => {
-  assert.match(code, /@version\s+1\.0\.3/);
-  assert.match(code, /const VERSION = '1\.0\.3';/);
-  assert.match(code, /class="ver">v1\.0\.3</);
+test('版本号与发布身份统一为 1.0.4', () => {
+  assert.match(code, /@version\s+1\.0\.4/);
+  assert.match(code, /const VERSION = '1\.0\.4';/);
+  assert.match(code, /class="ver">v1\.0\.4</);
   assert.match(code, /@name\s+雨课堂自动作答 · 多模型版/);
   assert.match(code, /@namespace\s+https:\/\/github\.com\/sunrise2471\/yuketang-autopilot/);
   assert.match(code, /@author\s+sunrise2471/);
