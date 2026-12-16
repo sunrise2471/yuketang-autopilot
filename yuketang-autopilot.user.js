@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雨课堂自动作答 · 多模型版
 // @namespace    https://github.com/sunrise2471/yuketang-autopilot
-// @version      1.0.6
+// @version      1.0.7
 // @author       sunrise2471
 // @license      MIT
 // @description  监听雨课堂习题，调用兼容 OpenAI 接口的视觉模型，自动填写并提交；支持多服务商、开课自动进入与最短答题时间。
@@ -76,7 +76,7 @@
   const rawHistory = GM_getValue('submitted', []);
   const history = Array.isArray(rawHistory) ? rawHistory : [];
   const done = new Set(history);
-  const VERSION = '1.0.6';
+  const VERSION = '1.0.7';
   let stage = '待机', trace = '', sequence = 0, lastOutcome = '等待检测题目', lastOutcomeLevel = 'INFO';
   const host = document.createElement('div');
   host.id = 'yt-autopilot-panel';
@@ -116,7 +116,7 @@
     .disclaimer{display:block;padding:0 12px 12px;color:var(--muted);font-size:11px;line-height:1.45}
     @media (prefers-reduced-motion: reduce){*{transition:none!important}}
     </style><section>
-    <header id="dragHandle" title="拖动此处移动悬浮窗"><div class="brand"><h3>雨课堂自动答题</h3><span class="ver">v1.0.6</span><span id="status">等待配置</span></div><button id="mini" title="收起悬浮窗">收起</button></header>
+    <header id="dragHandle" title="拖动此处移动悬浮窗"><div class="brand"><h3>雨课堂自动答题</h3><span class="ver">v1.0.7</span><span id="status">等待配置</span></div><button id="mini" title="收起悬浮窗">收起</button></header>
     <div id="body">
       <div id="stateCard" role="status" aria-live="polite"><div class="stateTop"><span id="stateDot" class="stateDot"></span><strong id="stateLabel">等待配置</strong><em id="stateBadge">待命</em></div><div id="stateMessage" class="stateMessage">等待检测题目</div><div id="flow" class="flow"><span data-step="检测题目" data-label="检测"></span><span data-step="读取题目" data-label="读题"></span><span data-step="调用模型" data-label="生成"></span><span data-step="填写答案" data-label="填写"></span><span data-step="提交答案" data-label="提交"></span></div></div>
       <div class="actions"><button id="toggle" class="primary"></button><button id="scan" class="secondary">立即检测</button></div>
@@ -814,6 +814,7 @@
   const ENTRY_TEACHER = /(?:开始上课|创建课堂|开启授课|我要开课)/;
   const ENTRY_DENY = /(?:如何|怎么|帮助|说明|指南|教程|回放|历史|已结束|往期)/;
   const ENTRY_NAV = 'nav,[role="tablist"],[role="navigation"]';
+  let tipExpandedAt = 0;
 
   function matchClassEntry(root) {
     const scope = root || document;
@@ -821,11 +822,37 @@
     const activeOf = el => el.classList.contains('active') || el.classList.contains('is-active') ||
       el.classList.contains('current') || el.getAttribute('aria-selected') === 'true' ||
       !!el.querySelector('.active,.is-active');
-    const mine = tabs.find(el => /^\s*我听的课\s*$/.test(text(el)));
+    // tab 文案可能带数量后缀（「我听的课 (12)」），前缀匹配；找不到时视为激活态未知，继续检测。
+    const mine = tabs.find(el => /^\s*我听的课/.test(text(el)));
     const activeTab = tabs.find(activeOf);
-    // 只有明确激活的是别的 tab（如「我教的课」）才跳过；找不到激活 tab（样式改版）时继续检测，
-    // 由老师端动词排除与 href 校验兜底，避免激活判定失效导致整个开课检测永远不触发。
     if (mine && activeTab && activeTab !== mine && !/我听的课/.test(text(activeTab))) return null;
+    // 雨课堂 v2 开课提示条：div.onlesson 内，单课是 jump_lesson__bar（文案「听 课程名-班级名」），
+    // 多课是 tipbar + onlessonlist > lessonlist；都不含「进入课堂」等关键词，需按结构识别。
+    const barMeta = el => {
+      const tag = el.querySelector('.tag,.status');
+      return tag ? text(tag) : '';
+    };
+    const bars = [...scope.querySelectorAll('.onlesson .jump_lesson__bar')].filter(visible);
+    for (const bar of bars) {
+      const tag = barMeta(bar);
+      if (/考试|教/.test(tag)) continue;
+      const label = text(bar);
+      if (label && label.length <= 120) return { el: bar, target: bar, label, href: '' };
+    }
+    const items = [...scope.querySelectorAll('.onlesson .onlessonlist .lessonlist')].filter(visible);
+    for (const item of items) {
+      const tag = barMeta(item);
+      if (/考试|教/.test(tag)) continue;
+      const label = text(item);
+      if (label && label.length <= 120) return { el: item, target: item, label, href: '' };
+    }
+    // 多条开课/考试被折叠：先点 tipbar 展开，下一轮心跳再匹配 lessonlist（不直接进入、不记冷却）。
+    const tip = scope.querySelector('.onlesson .tipbar');
+    const listEl = scope.querySelector('.onlesson .onlessonlist');
+    if (tip && visible(tip) && !listEl && Date.now() - tipExpandedAt > 2000) {
+      const label = text(tip);
+      if (label && label.length <= 120) return { el: tip, target: tip, label, href: '', expandOnly: true };
+    }
     const nearTop = el => {
       const rect = el.getBoundingClientRect();
       return rect.top < 200 && rect.width > window.innerWidth * 0.3;
@@ -894,6 +921,12 @@
       }
       return;
     }
+    if (hit.expandOnly) {
+      // 折叠的多课/考试条：点一下展开，下一轮心跳再匹配 lessonlist；不记冷却、不记去重。
+      tipExpandedAt = Date.now();
+      try { hit.target.click(); } catch {}
+      return;
+    }
     const key = hit.href || hit.label;
     const today = new Date().toLocaleDateString('sv-SE');
     let days = [], bucket = null;
@@ -906,11 +939,22 @@
     if (!hit.target.isConnected) return;
     busy = true;
     record('INFO', `检测到开课：${hit.label.slice(0, 80)}，正在进入`, '开课');
+    // 雨课堂横幅点击走 openFullscreen 的 window.open：合成点击没有用户手势，
+    // 弹窗会被浏览器拦截。这里临时接管 window.open，拿 URL 后同页跳转。
+    const realOpen = window.open;
+    let openedUrl = '';
+    window.open = (url) => { openedUrl = String(url || ''); return null; };
     try { hit.target.click(); }
     catch (e) {
+      window.open = realOpen;
       busy = false;
       record('ERROR', `进入课堂点击失败：${e.message}`, '开课');
       return;
+    }
+    window.open = realOpen;
+    if (openedUrl) {
+      record('INFO', `进入课堂：${openedUrl.slice(0, 120)}`, '开课');
+      location.href = openedUrl;
     }
     // 点击成功后才落 cooldown 与当天去重：失败不该让这个入口当天再也进不去。
     GM_setValue('classEntryCooldownAt', now + cfg.cooldown * 1000);

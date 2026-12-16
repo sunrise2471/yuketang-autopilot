@@ -119,10 +119,30 @@ test('cooldown 与去重只在点击成功后落盘', () => {
   const persistDedupe = indexOf("GM_setValue('enteredClassDays', days.filter(d => d && d.date === today).slice(-7))");
   assert.ok(click < persistCooldown, 'cooldown 必须在点击成功后落盘');
   assert.ok(click < persistDedupe, '去重标记必须在点击成功后落盘');
-  assert.match(code, /catch \(e\) \{\s*busy = false;/, '点击失败必须回滚 busy 且不落盘');
+  assert.match(code, /catch \(e\) \{\s*window\.open = realOpen;\s*busy = false;/, '点击失败必须恢复 window.open、回滚 busy 且不落盘');
   const watchdog = indexOf('async function watchClassEntry()');
   assert.ok(watchdog < persistCooldown, '落盘必须在 watchdog 内');
   assert.match(code, /if \(now < \(Number\(GM_getValue\('classEntryCooldownAt', 0\)\) \|\| 0\)\) return;/);
+});
+
+test('雨课堂 v2 开课横幅按结构匹配：jump_lesson__bar / lessonlist，排除考试与教', () => {
+  const fn = indexOf('function matchClassEntry(');
+  const bars = indexOf("scope.querySelectorAll('.onlesson .jump_lesson__bar')");
+  const items = indexOf("scope.querySelectorAll('.onlesson .onlessonlist .lessonlist')");
+  const tip = indexOf("scope.querySelector('.onlesson .tipbar')");
+  assert.ok(fn < bars && bars < items && items < tip, '横幅/列表/折叠条识别须在 matchClassEntry 内且按序');
+  assert.match(code, /if \(\/考试\|教\/\.test\(tag\)\) continue;/, '考试与老师端横幅必须排除');
+  assert.match(code, /expandOnly: true/);
+  assert.match(code, /if \(hit\.expandOnly\) \{/, '折叠条只展开不进入');
+});
+
+test('点击进入拦截 window.open 并同页跳转，避免合成点击被弹窗拦截', () => {
+  const realOpen = indexOf('const realOpen = window.open;');
+  const click = code.indexOf('hit.target.click();', realOpen);
+  const nav = indexOf('location.href = openedUrl;');
+  assert.ok(realOpen < click && click < nav, '拦截须在点击前、跳转在点击后');
+  assert.match(code, /window\.open = \(url\) => \{ openedUrl = String\(url \|\| ''\); return null; \}/);
+  assert.match(code, /window\.open = realOpen;\s*\n\s*if \(openedUrl\)/, '正常路径须在点击后恢复 window.open 再跳转');
 });
 
 test('未检测到开课入口时按 entryRefresh 间隔整页刷新，落盘与守卫齐全', () => {
@@ -145,12 +165,12 @@ test('未检测到开课入口时按 entryRefresh 间隔整页刷新，落盘与
   assert.match(code, /try \{ GM_setValue\('classListRefreshAt', now\); \}\s*\n\s*catch \{ report\('刷新时间戳落盘失败，跳过本次刷新', 'ERROR'\); return; \}/);
 });
 
-test('版本号与发布身份统一为 1.0.6', () => {
-  assert.match(code, /@version\s+1\.0\.6/);
-  assert.match(code, /const VERSION = '1\.0\.6';/);
-  assert.match(code, /class="ver">v1\.0\.6</);
+test('版本号与发布身份统一为 1.0.7', () => {
+  assert.match(code, /@version\s+1\.0\.7/);
+  assert.match(code, /const VERSION = '1\.0\.7';/);
+  assert.match(code, /class="ver">v1\.0\.7</);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '1.0.6', 'package.json 版本必须与 userscript 一致');
+  assert.strictEqual(pkg.version, '1.0.7', 'package.json 版本必须与 userscript 一致');
   assert.match(code, /@name\s+雨课堂自动作答 · 多模型版/);
   assert.match(code, /@namespace\s+https:\/\/github\.com\/sunrise2471\/yuketang-autopilot/);
   assert.match(code, /@author\s+sunrise2471/);
