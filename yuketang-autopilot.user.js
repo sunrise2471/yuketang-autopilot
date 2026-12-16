@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雨课堂自动作答 · 多模型版
 // @namespace    https://github.com/sunrise2471/yuketang-autopilot
-// @version      1.0.8
+// @version      1.0.9
 // @author       sunrise2471
 // @license      MIT
 // @description  监听雨课堂习题，调用兼容 OpenAI 接口的视觉模型，自动填写并提交；支持多服务商、开课自动进入与最短答题时间。
@@ -77,7 +77,7 @@
   const rawHistory = GM_getValue('submitted', []);
   const history = Array.isArray(rawHistory) ? rawHistory : [];
   const done = new Set(history);
-  const VERSION = '1.0.8';
+  const VERSION = '1.0.9';
   let stage = '待机', trace = '', sequence = 0, lastOutcome = '等待检测题目', lastOutcomeLevel = 'INFO';
   const host = document.createElement('div');
   host.id = 'yt-autopilot-panel';
@@ -117,7 +117,7 @@
     .disclaimer{display:block;padding:0 12px 12px;color:var(--muted);font-size:11px;line-height:1.45}
     @media (prefers-reduced-motion: reduce){*{transition:none!important}}
     </style><section>
-    <header id="dragHandle" title="拖动此处移动悬浮窗"><div class="brand"><h3>雨课堂自动答题</h3><span class="ver">v1.0.8</span><span id="status">等待配置</span></div><button id="mini" title="收起悬浮窗">收起</button></header>
+    <header id="dragHandle" title="拖动此处移动悬浮窗"><div class="brand"><h3>雨课堂自动答题</h3><span class="ver">v1.0.9</span><span id="status">等待配置</span></div><button id="mini" title="收起悬浮窗">收起</button></header>
     <div id="body">
       <div id="stateCard" role="status" aria-live="polite"><div class="stateTop"><span id="stateDot" class="stateDot"></span><strong id="stateLabel">等待配置</strong><em id="stateBadge">待命</em></div><div id="stateMessage" class="stateMessage">等待检测题目</div><div id="flow" class="flow"><span data-step="检测题目" data-label="检测"></span><span data-step="读取题目" data-label="读题"></span><span data-step="调用模型" data-label="生成"></span><span data-step="填写答案" data-label="填写"></span><span data-step="提交答案" data-label="提交"></span></div></div>
       <div class="actions"><button id="toggle" class="primary"></button><button id="scan" class="secondary">立即检测</button></div>
@@ -955,10 +955,15 @@
       return;
     }
     pageWin.open = realOpen;
-    if (openedUrl) {
-      record('INFO', `进入课堂：${openedUrl.slice(0, 120)}`, '开课');
-      location.href = openedUrl;
+    if (!openedUrl) {
+      // 没拿到跳转 URL 说明点击没触发进入（横幅结构变了或事件没挂上）：
+      // 不记冷却、不记去重，下次心跳还能再试，避免当天这节课被误标已进入。
+      busy = false;
+      record('WARN', '已点击开课横幅但未捕获进入地址，稍后重试', '开课');
+      return;
     }
+    record('INFO', `进入课堂：${openedUrl.slice(0, 120)}`, '开课');
+    location.href = openedUrl;
     // 点击成功后才落 cooldown 与当天去重：失败不该让这个入口当天再也进不去。
     GM_setValue('classEntryCooldownAt', now + cfg.cooldown * 1000);
     if (cfg.dedupe !== 'off') {

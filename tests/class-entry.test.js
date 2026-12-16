@@ -144,7 +144,8 @@ test('点击进入接管页面 unsafeWindow.open 并同页跳转，避免合成�
   const nav = indexOf('location.href = openedUrl;');
   assert.ok(pageWin < realOpen && realOpen < click && click < nav, '接管须在点击前、跳转在点击后');
   assert.match(code, /pageWin\.open = \(url\) => \{ openedUrl = String\(url \|\| ''\); return null; \}/);
-  assert.match(code, /pageWin\.open = realOpen;\s*\n\s*if \(openedUrl\)/, '正常路径须在点击后恢复 open 再跳转');
+  assert.match(code, /pageWin\.open = realOpen;\s*\n\s*if \(!openedUrl\) \{/, '未捕获进入地址须提前返回，不记冷却与去重');
+  assert.match(code, /已点击开课横幅但未捕获进入地址，稍后重试/);
 });
 
 test('未检测到开课入口时按 entryRefresh 间隔整页刷新，落盘与守卫齐全', () => {
@@ -167,12 +168,12 @@ test('未检测到开课入口时按 entryRefresh 间隔整页刷新，落盘与
   assert.match(code, /try \{ GM_setValue\('classListRefreshAt', now\); \}\s*\n\s*catch \{ report\('刷新时间戳落盘失败，跳过本次刷新', 'ERROR'\); return; \}/);
 });
 
-test('版本号与发布身份统一为 1.0.8', () => {
-  assert.match(code, /@version\s+1\.0\.8/);
-  assert.match(code, /const VERSION = '1\.0\.8';/);
-  assert.match(code, /class="ver">v1\.0\.8</);
+test('版本号与发布身份统一为 1.0.9', () => {
+  assert.match(code, /@version\s+1\.0\.9/);
+  assert.match(code, /const VERSION = '1\.0\.9';/);
+  assert.match(code, /class="ver">v1\.0\.9</);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '1.0.8', 'package.json 版本必须与 userscript 一致');
+  assert.strictEqual(pkg.version, '1.0.9', 'package.json 版本必须与 userscript 一致');
   assert.match(code, /@name\s+雨课堂自动作答 · 多模型版/);
   assert.match(code, /@namespace\s+https:\/\/github\.com\/sunrise2471\/yuketang-autopilot/);
   assert.match(code, /@author\s+sunrise2471/);
