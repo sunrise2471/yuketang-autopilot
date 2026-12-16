@@ -90,12 +90,27 @@ test('检测规则：允许信号、老师端排除、否定上下文、href 校
   assert.strictEqual(mirrorMatch('历史回放', '/v2/lesson/1'), false, '回放必须排除');
 });
 
-test('「我听的课」tab 状态判定：存在时须激活，找不到 tab 时退回检测（老师端动词排除兜底）', () => {
+test('「我听的课」tab 激活判定：仅当明确激活的是别的 tab 才跳过，找不到激活态时继续检测', () => {
   const fn = indexOf('function matchClassEntry(');
-  const tabCheck = indexOf("if (!active) return null;");
+  const tabCheck = indexOf('if (mine && activeTab && activeTab !== mine');
   assert.ok(fn < tabCheck, 'tab 激活检查必须在 matchClassEntry 内');
   assert.match(code, /我听的课/);
   assert.match(code, /is-active|aria-selected|'active'/, '需识别 Element UI 的 is-active 等激活样式');
+  assert.match(code, /const activeTab = tabs\.find\(activeOf\)/);
+});
+
+test('开课入口文本兜底：候选选择器未命中时按文本节点找最内层可见元素', () => {
+  const fn = indexOf('function matchClassEntry(');
+  const pick = indexOf("el.closest('a') || el.closest('button,[role=\"button\"],[class*=\"btn\"]') || el");
+  const walker = indexOf('document.createTreeWalker(scope, NodeFilter.SHOW_TEXT)');
+  const accept = indexOf('if (ENTRY_TEACHER.test(label) || ENTRY_DENY.test(label)) return null;');
+  assert.ok(fn < pick && pick < walker, '点击目标解析须在文本扫查之前');
+  assert.ok(fn < accept && accept < walker, '接受规则须在文本扫查之前定义');
+  assert.match(code, /ENTRY_INCLUDE\.test\(node\.nodeValue \|\| ''\)/);
+  assert.ok(code.includes("!/\\/lesson\\//.test(href)"), 'A 标签仍须校验 href 指向 /lesson/');
+  const textHits = indexOf('const byText = tryList(textHits);');
+  const candidates = indexOf("const candidates = all('a,[role=\"button\"],button,[class*=\"btn\"],[class*=\"card\"]', scope)");
+  assert.ok(walker < textHits && textHits < candidates, '文本兜底须先于候选选择器兜底');
 });
 
 test('cooldown 与去重只在点击成功后落盘', () => {
@@ -130,12 +145,12 @@ test('未检测到开课入口时按 entryRefresh 间隔整页刷新，落盘与
   assert.match(code, /try \{ GM_setValue\('classListRefreshAt', now\); \}\s*\n\s*catch \{ report\('刷新时间戳落盘失败，跳过本次刷新', 'ERROR'\); return; \}/);
 });
 
-test('版本号与发布身份统一为 1.0.5', () => {
-  assert.match(code, /@version\s+1\.0\.5/);
-  assert.match(code, /const VERSION = '1\.0\.5';/);
-  assert.match(code, /class="ver">v1\.0\.5</);
+test('版本号与发布身份统一为 1.0.6', () => {
+  assert.match(code, /@version\s+1\.0\.6/);
+  assert.match(code, /const VERSION = '1\.0\.6';/);
+  assert.match(code, /class="ver">v1\.0\.6</);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '1.0.5', 'package.json 版本必须与 userscript 一致');
+  assert.strictEqual(pkg.version, '1.0.6', 'package.json 版本必须与 userscript 一致');
   assert.match(code, /@name\s+雨课堂自动作答 · 多模型版/);
   assert.match(code, /@namespace\s+https:\/\/github\.com\/sunrise2471\/yuketang-autopilot/);
   assert.match(code, /@author\s+sunrise2471/);

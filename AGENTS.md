@@ -22,6 +22,7 @@
 - **推理模型会吃 token**：`content:null` + `finish_reason:length` 走"输出被截断"重试；`max_tokens` 1024 起步、2048 重试。测试按钮固定用 2048。
 - **只在长江雨课堂 v2 实测**：其它部署的 DOM 适配是硬编码，README 的宣称要收窄，不要写"支持所有雨课堂"。
 - **列表页开课检测依赖刷新**：课程列表是服务端渲染，老师开课后入口不会自行出现在 DOM，`matchClassEntry` 只能扫已渲染元素。未命中时按 `entryRefresh`（默认 10 秒，面板可调，0 关闭）间隔整页 `location.reload()` 拉取最新列表；刷新前把时间戳落盘 `classListRefreshAt`，脚本启动时以页面就绪时刻（`pageStartAt`）重置基准——首次加载与慢加载（reload 后加载耗时超过间隔）都不会立即连刷。面板打开但焦点在页面时照常刷新，仅焦点落在面板上（正在面板里操作）时跳过，避免清掉未保存输入、也不漏开课。改这条逻辑时同步改 `tests/class-entry.test.js` 的文本断言。
+- **开课入口匹配两层**：先按文本节点找最内层可见元素（覆盖入口不是 `a/button/[class*=btn]/[class*=card]` 的形态），再用候选选择器兜底；「我听的课」tab 只有明确激活的是别的 tab 时才跳过检测，找不到激活态时继续检测（避免样式改版导致整个检测永远不触发）。命中入口的点击目标按 `a` > `button/[role=button]/[class*=btn]` > 文本元素自身 的顺序取。改匹配规则时同步改文本断言。
 - **`hidden` 与布局类冲突**：CSS 里有 `.usageRow{display:flex}` 这类规则时，`[hidden]` 必须加 `!important` 才会隐藏。
 
 ## 路标

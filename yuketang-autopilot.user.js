@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雨课堂自动作答 · 多模型版
 // @namespace    https://github.com/sunrise2471/yuketang-autopilot
-// @version      1.0.5
+// @version      1.0.6
 // @author       sunrise2471
 // @license      MIT
 // @description  监听雨课堂习题，调用兼容 OpenAI 接口的视觉模型，自动填写并提交；支持多服务商、开课自动进入与最短答题时间。
@@ -76,7 +76,7 @@
   const rawHistory = GM_getValue('submitted', []);
   const history = Array.isArray(rawHistory) ? rawHistory : [];
   const done = new Set(history);
-  const VERSION = '1.0.5';
+  const VERSION = '1.0.6';
   let stage = '待机', trace = '', sequence = 0, lastOutcome = '等待检测题目', lastOutcomeLevel = 'INFO';
   const host = document.createElement('div');
   host.id = 'yt-autopilot-panel';
@@ -116,7 +116,7 @@
     .disclaimer{display:block;padding:0 12px 12px;color:var(--muted);font-size:11px;line-height:1.45}
     @media (prefers-reduced-motion: reduce){*{transition:none!important}}
     </style><section>
-    <header id="dragHandle" title="拖动此处移动悬浮窗"><div class="brand"><h3>雨课堂自动答题</h3><span class="ver">v1.0.5</span><span id="status">等待配置</span></div><button id="mini" title="收起悬浮窗">收起</button></header>
+    <header id="dragHandle" title="拖动此处移动悬浮窗"><div class="brand"><h3>雨课堂自动答题</h3><span class="ver">v1.0.6</span><span id="status">等待配置</span></div><button id="mini" title="收起悬浮窗">收起</button></header>
     <div id="body">
       <div id="stateCard" role="status" aria-live="polite"><div class="stateTop"><span id="stateDot" class="stateDot"></span><strong id="stateLabel">等待配置</strong><em id="stateBadge">待命</em></div><div id="stateMessage" class="stateMessage">等待检测题目</div><div id="flow" class="flow"><span data-step="检测题目" data-label="检测"></span><span data-step="读取题目" data-label="读题"></span><span data-step="调用模型" data-label="生成"></span><span data-step="填写答案" data-label="填写"></span><span data-step="提交答案" data-label="提交"></span></div></div>
       <div class="actions"><button id="toggle" class="primary"></button><button id="scan" class="secondary">立即检测</button></div>
@@ -813,37 +813,63 @@
   const ENTRY_INCLUDE = /(?:进入课堂|去上课|进入直播|上课中|正在上课)/;
   const ENTRY_TEACHER = /(?:开始上课|创建课堂|开启授课|我要开课)/;
   const ENTRY_DENY = /(?:如何|怎么|帮助|说明|指南|教程|回放|历史|已结束|往期)/;
+  const ENTRY_NAV = 'nav,[role="tablist"],[role="navigation"]';
 
   function matchClassEntry(root) {
     const scope = root || document;
     const tabs = all('[role="tab"],.el-tabs__item,[class*="tab"]', scope);
+    const activeOf = el => el.classList.contains('active') || el.classList.contains('is-active') ||
+      el.classList.contains('current') || el.getAttribute('aria-selected') === 'true' ||
+      !!el.querySelector('.active,.is-active');
     const mine = tabs.find(el => /^\s*我听的课\s*$/.test(text(el)));
-    if (mine) {
-      const active = mine.classList.contains('active') || mine.classList.contains('is-active') ||
-        mine.classList.contains('current') || mine.getAttribute('aria-selected') === 'true' ||
-        !!mine.querySelector('.active,.is-active');
-      // 找到 tab 但处于非激活态（如「我教我的课」）时不检测；找不到 tab 时退回检测，
-      // 由老师端动词排除与 href 校验兜底，避免结构变化导致完全失效。
-      if (!active) return null;
-    }
+    const activeTab = tabs.find(activeOf);
+    // 只有明确激活的是别的 tab（如「我教的课」）才跳过；找不到激活 tab（样式改版）时继续检测，
+    // 由老师端动词排除与 href 校验兜底，避免激活判定失效导致整个开课检测永远不触发。
+    if (mine && activeTab && activeTab !== mine && !/我听的课/.test(text(activeTab))) return null;
     const nearTop = el => {
       const rect = el.getBoundingClientRect();
       return rect.top < 200 && rect.width > window.innerWidth * 0.3;
     };
-    const candidates = all('a,[role="button"],button,[class*="btn"],[class*="card"]', scope)
-      .filter(el => !el.closest('nav,[role="tablist"],[role="navigation"]'))
-      .sort((a, b) => (nearTop(b) ? 1 : 0) - (nearTop(a) ? 1 : 0));
-    for (const el of candidates) {
+    // 点击目标：优先链接，其次是按钮，最后是文本所在元素本身（事件冒泡覆盖 Vue 挂在祖先上的点击）。
+    const pick = el => el.closest('a') || el.closest('button,[role="button"],[class*="btn"]') || el;
+    const accept = el => {
       const label = text(el);
-      if (!label || label.length > 120) continue;
-      if (ENTRY_TEACHER.test(label) || ENTRY_DENY.test(label)) continue;
-      if (!ENTRY_INCLUDE.test(label)) continue;
-      const target = el.closest('a') || el;
+      if (!label || label.length > 120) return null;
+      if (ENTRY_TEACHER.test(label) || ENTRY_DENY.test(label)) return null;
+      if (!ENTRY_INCLUDE.test(label)) return null;
+      if (el.closest(ENTRY_NAV)) return null;
+      const target = pick(el);
       const href = target.getAttribute('href') || '';
-      if (target.tagName === 'A' && !/\/lesson\//.test(href)) continue;
+      if (target.tagName === 'A' && !/\/lesson\//.test(href)) return null;
       return { el, target, label, href };
+    };
+    const tryList = list => {
+      for (const el of list) {
+        const hit = accept(el);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    // 路径 1：按文本节点找最内层可见元素——入口不是 a/button/btn/card（改版或活动横幅）也能命中。
+    const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+    const seen = new Set();
+    const textHits = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      if (!ENTRY_INCLUDE.test(node.nodeValue || '')) continue;
+      const el = node.parentElement;
+      if (!el || seen.has(el) || el.closest('script,style,noscript') || !visible(el)) continue;
+      seen.add(el);
+      textHits.push(el);
     }
-    return null;
+    textHits.sort((a, b) => (nearTop(b) ? 1 : 0) - (nearTop(a) ? 1 : 0));
+    const byText = tryList(textHits);
+    if (byText) return byText;
+    // 路径 2：原有候选选择器兜底（点击目标可能在文本所在元素之外，如卡片上的按钮）。
+    const candidates = all('a,[role="button"],button,[class*="btn"],[class*="card"]', scope)
+      .filter(el => !el.closest(ENTRY_NAV))
+      .sort((a, b) => (nearTop(b) ? 1 : 0) - (nearTop(a) ? 1 : 0));
+    return tryList(candidates);
   }
 
   async function watchClassEntry() {
