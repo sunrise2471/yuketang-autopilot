@@ -38,15 +38,18 @@ test('defaults 含 cooldown 与 dedupe，且面板有同名控件', () => {
   assert.match(code, /cooldown:\s*60\b/);
   assert.match(code, /dedupe:\s*['"]on['"]/);
   assert.match(code, /entryRefresh:\s*10\b/);
+  assert.match(code, /autoExit:\s*['"]on['"]/);
   assert.match(code, /id="cooldown"/);
   assert.match(code, /id="dedupe"/);
   assert.match(code, /id="entryRefresh"/);
+  assert.match(code, /id="autoExit"/);
 });
 
 test('保存设置时归一化冷却秒数、刷新间隔与去重开关', () => {
   assert.match(code, /next\.cooldown = clampSeconds\(next\.cooldown\);/);
   assert.match(code, /next\.entryRefresh = clampSeconds\(next\.entryRefresh\);/);
   assert.match(code, /next\.dedupe = next\.dedupe === ['"]off['"] \? ['"]off['"] : ['"]on['"];/);
+  assert.match(code, /next\.autoExit = next\.autoExit === ['"]off['"] \? ['"]off['"] : ['"]on['"];/);
   assert.strictEqual(mirrorCooldown(60), 60);
   assert.strictEqual(mirrorCooldown('30'), 30);
   assert.strictEqual(mirrorCooldown(-1), 0);
@@ -55,6 +58,24 @@ test('保存设置时归一化冷却秒数、刷新间隔与去重开关', () =>
   assert.strictEqual(mirrorRefresh('20'), 20);
   assert.strictEqual(mirrorRefresh(-5), 0);
   assert.strictEqual(mirrorRefresh(9999), 600);
+});
+
+test('下课后自动返回我听的课：监听 lessonfinished 与 DOM 兜底', () => {
+  const hook = indexOf('function hookSocket() {');
+  const ws = indexOf("data.op === 'lessonfinished'");
+  const dom = indexOf("/下课啦|课程已结束/.test(text(el))");
+  const end = indexOf('const isClassEnded = () =>');
+  const watch = indexOf('function watchClassEnd() {');
+  const listUrl = indexOf("const LIST_URL = 'https://changjiang.yuketang.cn/v2/web/index';");
+  const back = indexOf('location.href = LIST_URL;');
+  assert.ok(end < dom && dom < hook && hook < ws && ws < watch, '下课判定、socket 钩子须在自动返回逻辑前定义');
+  assert.ok(listUrl < back, '返回目标须为列表页 URL');
+  assert.match(code, /if \(cfg\.autoExit === 'off' \|\| !cfg\.enabled\) return;/);
+  assert.match(code, /\/\\\/lessonend\\b\/\.test\(location\.pathname\)/);
+  assert.match(code, /if \(isLessonPage\(\)\) \{ armLesson\(\); watchClassEnd\(\); \}/);
+  assert.match(code, /else if \(isLessonEndPage\(\)\) watchClassEnd\(\);/);
+  assert.match(code, /@match\s+https:\/\/changjiang\.yuketang\.cn\/v\/index\/lessonend\*/);
+  assert.match(code, /handler === wsWrapped/, '须识别已包装的 onmessage，避免重复包装');
 });
 
 test('场景守卫：scan 与 schedule 入口都检查 lesson 页', () => {
@@ -74,7 +95,7 @@ test('答题监听器只在 lesson 页懒注册，列表页只跑开课心跳', 
   const watchdog = indexOf('setInterval(heartbeat, 1200);');
   assert.ok(arm < observer && observer < scanInterval, '答题监听器必须在 armLesson 内');
   assert.ok(heartbeat < watchdog, '心跳定义必须在注册之前');
-  assert.match(code, /if \(isLessonPage\(\)\) armLesson\(\);/);
+  assert.match(code, /if \(isLessonPage\(\)\) \{ armLesson\(\); watchClassEnd\(\); \}/);
   assert.match(code, /if \(isClassListPage\(\)\) watchClassEntry\(\);/);
 });
 
@@ -168,12 +189,12 @@ test('未检测到开课入口时按 entryRefresh 间隔整页刷新，落盘与
   assert.match(code, /try \{ GM_setValue\('classListRefreshAt', now\); \}\s*\n\s*catch \{ report\('刷新时间戳落盘失败，跳过本次刷新', 'ERROR'\); return; \}/);
 });
 
-test('版本号与发布身份统一为 1.0.9', () => {
-  assert.match(code, /@version\s+1\.0\.9/);
-  assert.match(code, /const VERSION = '1\.0\.9';/);
-  assert.match(code, /class="ver">v1\.0\.9</);
+test('版本号与发布身份统一为 1.1.0', () => {
+  assert.match(code, /@version\s+1\.1\.0/);
+  assert.match(code, /const VERSION = '1\.1\.0';/);
+  assert.match(code, /class="ver">v1\.1\.0</);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '1.0.9', 'package.json 版本必须与 userscript 一致');
+  assert.strictEqual(pkg.version, '1.1.0', 'package.json 版本必须与 userscript 一致');
   assert.match(code, /@name\s+雨课堂自动作答 · 多模型版/);
   assert.match(code, /@namespace\s+https:\/\/github\.com\/sunrise2471\/yuketang-autopilot/);
   assert.match(code, /@author\s+sunrise2471/);

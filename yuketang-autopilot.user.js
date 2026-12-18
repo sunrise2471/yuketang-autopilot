@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雨课堂自动作答 · 多模型版
 // @namespace    https://github.com/sunrise2471/yuketang-autopilot
-// @version      1.0.9
+// @version      1.1.0
 // @author       sunrise2471
 // @license      MIT
 // @description  监听雨课堂习题，调用兼容 OpenAI 接口的视觉模型，自动填写并提交；支持多服务商、开课自动进入与最短答题时间。
@@ -10,6 +10,7 @@
 // @match        https://yuketang.cn/lesson/*
 // @match        https://*.yuketang.cn/lesson/*
 // @match        https://changjiang.yuketang.cn/v2/web/*
+// @match        https://changjiang.yuketang.cn/v/index/lessonend*
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_setClipboard
@@ -39,7 +40,7 @@
     configVersion: CONFIG_VERSION,
     enabled: false, key: '', keys: {}, provider: 'deepseek',
     baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', minSeconds: 15,
-    cooldown: 60, dedupe: 'on', entryRefresh: 10,
+    cooldown: 60, dedupe: 'on', entryRefresh: 10, autoExit: 'on',
     root: '', question: '', option: '', blank: '', submit: ''
   };
   const clampSeconds = value => Math.max(0, Math.min(600, Math.floor(Number(value) || 0)));
@@ -57,6 +58,7 @@
     next.cooldown = clampSeconds(next.cooldown);
     next.entryRefresh = clampSeconds(next.entryRefresh);
     next.dedupe = next.dedupe === 'off' ? 'off' : 'on';
+    next.autoExit = next.autoExit === 'off' ? 'off' : 'on';
     next.configVersion = CONFIG_VERSION;
     return next;
   }
@@ -77,7 +79,7 @@
   const rawHistory = GM_getValue('submitted', []);
   const history = Array.isArray(rawHistory) ? rawHistory : [];
   const done = new Set(history);
-  const VERSION = '1.0.9';
+  const VERSION = '1.1.0';
   let stage = '待机', trace = '', sequence = 0, lastOutcome = '等待检测题目', lastOutcomeLevel = 'INFO';
   const host = document.createElement('div');
   host.id = 'yt-autopilot-panel';
@@ -117,7 +119,7 @@
     .disclaimer{display:block;padding:0 12px 12px;color:var(--muted);font-size:11px;line-height:1.45}
     @media (prefers-reduced-motion: reduce){*{transition:none!important}}
     </style><section>
-    <header id="dragHandle" title="拖动此处移动悬浮窗"><div class="brand"><h3>雨课堂自动答题</h3><span class="ver">v1.0.9</span><span id="status">等待配置</span></div><button id="mini" title="收起悬浮窗">收起</button></header>
+    <header id="dragHandle" title="拖动此处移动悬浮窗"><div class="brand"><h3>雨课堂自动答题</h3><span class="ver">v1.1.0</span><span id="status">等待配置</span></div><button id="mini" title="收起悬浮窗">收起</button></header>
     <div id="body">
       <div id="stateCard" role="status" aria-live="polite"><div class="stateTop"><span id="stateDot" class="stateDot"></span><strong id="stateLabel">等待配置</strong><em id="stateBadge">待命</em></div><div id="stateMessage" class="stateMessage">等待检测题目</div><div id="flow" class="flow"><span data-step="检测题目" data-label="检测"></span><span data-step="读取题目" data-label="读题"></span><span data-step="调用模型" data-label="生成"></span><span data-step="填写答案" data-label="填写"></span><span data-step="提交答案" data-label="提交"></span></div></div>
       <div class="actions"><button id="toggle" class="primary"></button><button id="scan" class="secondary">立即检测</button></div>
@@ -135,6 +137,7 @@
         <label>开课检测冷却（秒）<input id="cooldown" type="number" min="0" max="600" step="1"></label><small>点击进入课堂后，冷却期内不再检测开课入口。</small>
         <label>开课列表刷新间隔（秒）<input id="entryRefresh" type="number" min="0" max="600" step="1"></label><small>未检测到开课入口时，每隔此间隔自动刷新页面，拉取最新课程列表（类似手动刷新网页）；0 表示不自动刷新。</small>
         <label>同课当天去重<select id="dedupe"><option value="on">开启</option><option value="off">关闭</option></select></label>
+        <label>下课后自动返回列表<select id="autoExit"><option value="on">开启</option><option value="off">关闭</option></select></label><small>检测到老师下课（课堂结束）时，自动退出课堂页回到「我听的课」列表。</small>
       </div></details>
       <details id="selectors" class="group"><summary>页面适配</summary><div class="groupBody">
         <small>CSS 选择器。仅当默认识别不适配时填写。题目与选项相对题目容器查找，填空和提交优先在作答弹窗查找。</small>
@@ -294,6 +297,8 @@
   };
   renderLogs(); record('INFO', `脚本启动 v${VERSION}；服务商=${cfg.provider}；地址=${cfg.baseUrl}；模型=${cfg.model}；自动答题=${cfg.enabled}`, '启动');
   const isLessonPage = () => /\/lesson\//.test(location.pathname);
+  // 下课页（/v/index/lessonend）单独判定：它不是 lesson 页，但收到下课跳转后要自动返回列表。
+  const isLessonEndPage = () => /\/v\/index\/lessonend\b/.test(location.pathname);
   // 列表页判定排除 lesson 页：/v2/web/lesson/* 同时命中两个场景，会让答题与开课双场景并行。
   const isClassListPage = () => /^https:\/\/changjiang\.yuketang\.cn\/v2\/web\//.test(location.href) && !isLessonPage();
   const visible = el => el instanceof HTMLElement && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[aria-hidden="true"]');
@@ -387,6 +392,7 @@
       next.cooldown = clampSeconds(next.cooldown);
       next.entryRefresh = clampSeconds(next.entryRefresh);
       next.dedupe = next.dedupe === 'off' ? 'off' : 'on';
+      next.autoExit = next.autoExit === 'off' ? 'off' : 'on';
       next.configVersion = CONFIG_VERSION;
       stop(); cfg = next; lastBaseUrl = next.baseUrl; attempts.clear(); GM_setValue('config', cfg); report('设置已保存'); refresh();
     } catch (e) { report(`设置无效：${e.message}`, 'ERROR'); }
@@ -975,6 +981,45 @@
   }
 
   let lessonArmed = false;
+  // 下课后自动返回「我听的课」：lessonfinished 是课堂页 WebSocket 下发的可靠信号，
+  // 同时页面会显示「下课啦！」/「课程已结束」，以及 50004 跳转 /v/index/lessonend。
+  const LIST_URL = 'https://changjiang.yuketang.cn/v2/web/index';
+  let classEnded = false, exitArmedAt = 0, wsWrapped = null;
+  const isClassEnded = () => {
+    if (classEnded) return true;
+    if (/\/lessonend\b/.test(location.pathname)) return true;
+    // 页面 DOM 兜底：课堂动态里的「下课啦！」消息或投稿按钮变成「课程已结束」。
+    return all('.timeline__msg').some(el => /下课啦|课程已结束/.test(text(el)));
+  };
+  function hookSocket() {
+    // 课堂页把 WebSocket 挂在页面 window.socket 上；包装 onmessage 监听 lessonfinished。
+    // 页面在 socket.onopen 里会重新给 onmessage 赋值，所以每次心跳检查并重新包装。
+    const pageWin = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+    const sock = pageWin.socket;
+    if (!sock) return;
+    const handler = sock.onmessage;
+    if (typeof handler !== 'function' || handler === wsWrapped) return;
+    wsWrapped = function (event) {
+      try {
+        const data = event && event.data ? JSON.parse(event.data) : null;
+        if (data && data.op === 'lessonfinished') { classEnded = true; record('INFO', '检测到老师下课（lessonfinished）', '开课'); }
+      } catch {}
+      return handler.call(this, event);
+    };
+    sock.onmessage = wsWrapped;
+  }
+  function watchClassEnd() {
+    if (cfg.autoExit === 'off' || !cfg.enabled) return;
+    if (!isLessonPage() && !isLessonEndPage()) return;
+    if (!classEnded) hookSocket();
+    if (!isClassEnded()) return;
+    // 下课信号可能先于页面渲染，稍等再退，避免把刚触发的结束提示吞掉。
+    if (!exitArmedAt) { exitArmedAt = Date.now(); record('INFO', '检测到下课，准备返回我听的课列表', '开课'); return; }
+    if (Date.now() - exitArmedAt < 1500) return;
+    if (location.href === LIST_URL) return;
+    record('INFO', '已下课，返回我听的课列表', '开课');
+    location.href = LIST_URL;
+  }
   function armLesson() {
     if (lessonArmed) return;
     lessonArmed = true;
@@ -984,7 +1029,8 @@
     schedule();
   }
   function heartbeat() {
-    if (isLessonPage()) armLesson();
+    if (isLessonPage()) { armLesson(); watchClassEnd(); }
+    else if (isLessonEndPage()) watchClassEnd();
     if (isClassListPage()) watchClassEntry();
   }
   setInterval(heartbeat, 1200);
