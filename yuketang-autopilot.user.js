@@ -10,7 +10,7 @@
 // @match        https://yuketang.cn/lesson/*
 // @match        https://*.yuketang.cn/lesson/*
 // @match        https://changjiang.yuketang.cn/v2/web/*
-// @match        https://changjiang.yuketang.cn/v/index/lessonend*
+// @match        https://changjiang.yuketang.cn/v/index/lessonend
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_setClipboard
@@ -137,7 +137,7 @@
         <label>开课检测冷却（秒）<input id="cooldown" type="number" min="0" max="600" step="1"></label><small>点击进入课堂后，冷却期内不再检测开课入口。</small>
         <label>开课列表刷新间隔（秒）<input id="entryRefresh" type="number" min="0" max="600" step="1"></label><small>未检测到开课入口时，每隔此间隔自动刷新页面，拉取最新课程列表（类似手动刷新网页）；0 表示不自动刷新。</small>
         <label>同课当天去重<select id="dedupe"><option value="on">开启</option><option value="off">关闭</option></select></label>
-        <label>下课后自动返回列表<select id="autoExit"><option value="on">开启</option><option value="off">关闭</option></select></label><small>检测到老师下课（课堂结束）时，自动退出课堂页回到「我听的课」列表。</small>
+        <label>下课后自动返回列表<select id="autoExit"><option value="on">开启</option><option value="off">关闭</option></select></label><small>检测到老师下课（课堂结束）时，自动退出课堂页回到「我听的课」列表（受总开关「开启自动答题」控制）。</small>
       </div></details>
       <details id="selectors" class="group"><summary>页面适配</summary><div class="groupBody">
         <small>CSS 选择器。仅当默认识别不适配时填写。题目与选项相对题目容器查找，填空和提交优先在作答弹窗查找。</small>
@@ -822,41 +822,53 @@
   const ENTRY_DENY = /(?:如何|怎么|帮助|说明|指南|教程|回放|历史|已结束|往期)/;
   const ENTRY_NAV = 'nav,[role="tablist"],[role="navigation"]';
   let tipExpandedAt = 0;
+  // 同一入口连续点击但未捕获到跳转地址的次数：达到上限后短暂冷却并允许刷新，避免死循环。
+  const entryFailures = new Map();
+  const ENTRY_FAIL_LIMIT = 3;
+  const ENTRY_FAIL_BACKOFF_MS = 15000;
 
   function matchClassEntry(root) {
     const scope = root || document;
-    const tabs = all('[role="tab"],.el-tabs__item,[class*="tab"]', scope);
+    // 只认真实 tab item，避免 [class*="tab"] 命中 .el-tabs__nav 等容器把教师端保护绕过。
+    const tabs = all('[role="tab"],.el-tabs__item,.ant-tabs-tab', scope);
     const activeOf = el => el.classList.contains('active') || el.classList.contains('is-active') ||
-      el.classList.contains('current') || el.getAttribute('aria-selected') === 'true' ||
-      !!el.querySelector('.active,.is-active');
-    // tab 文案可能带数量后缀（「我听的课 (12)」），前缀匹配；找不到时视为激活态未知，继续检测。
+      el.classList.contains('current') || el.getAttribute('aria-selected') === 'true';
+    // tab 文案可能带数量后缀（「我听的课 (12)」），前缀匹配。
     const mine = tabs.find(el => /^\s*我听的课/.test(text(el)));
     const activeTab = tabs.find(activeOf);
-    if (mine && activeTab && activeTab !== mine && !/我听的课/.test(text(activeTab))) return null;
+    if (mine) {
+      // 「我听的课」tab 自身未激活（如「我教的课」激活或激活样式识别失败）时保守跳过，避免老师端误点。
+      if (!activeOf(mine)) return null;
+      if (activeTab && activeTab !== mine) return null;
+    } else if (activeTab && /^\s*我教的课/.test(text(activeTab))) {
+      return null;
+    }
     // 雨课堂 v2 开课提示条：div.onlesson 内，单课是 jump_lesson__bar（文案「听 课程名-班级名」），
     // 多课是 tipbar + onlessonlist > lessonlist；都不含「进入课堂」等关键词，需按结构识别。
-    const barMeta = el => {
-      const tag = el.querySelector('.tag,.status');
-      return tag ? text(tag) : '';
-    };
+    const barMeta = el => [...el.querySelectorAll('.tag,.status')].map(text).join(' ');
+    const isTeacherOrExam = tagText => /考试/.test(tagText) || /(?:^|\s)教(?:\s|$)/.test(tagText);
     const bars = [...scope.querySelectorAll('.onlesson .jump_lesson__bar')].filter(visible);
     for (const bar of bars) {
-      const tag = barMeta(bar);
-      if (/考试|教/.test(tag)) continue;
+      if (isTeacherOrExam(barMeta(bar))) continue;
       const label = text(bar);
-      if (label && label.length <= 120) return { el: bar, target: bar, label, href: '' };
+      if (!label || label.length > 120) continue;
+      if (ENTRY_TEACHER.test(label) || ENTRY_DENY.test(label)) continue;
+      const nameEl = bar.querySelector('.name');
+      return { el: bar, target: bar, label, href: '', key: nameEl ? text(nameEl) : label };
     }
     const items = [...scope.querySelectorAll('.onlesson .onlessonlist .lessonlist')].filter(visible);
     for (const item of items) {
-      const tag = barMeta(item);
-      if (/考试|教/.test(tag)) continue;
+      if (isTeacherOrExam(barMeta(item))) continue;
       const label = text(item);
-      if (label && label.length <= 120) return { el: item, target: item, label, href: '' };
+      if (!label || label.length > 120) continue;
+      if (ENTRY_TEACHER.test(label) || ENTRY_DENY.test(label)) continue;
+      const nameEl = item.querySelector('.lessonTitle');
+      return { el: item, target: item, label, href: '', key: nameEl ? text(nameEl) : label };
     }
     // 多条开课/考试被折叠：先点 tipbar 展开，下一轮心跳再匹配 lessonlist（不直接进入、不记冷却）。
     const tip = scope.querySelector('.onlesson .tipbar');
     const listEl = scope.querySelector('.onlesson .onlessonlist');
-    if (tip && visible(tip) && !listEl && Date.now() - tipExpandedAt > 2000) {
+    if (tip && visible(tip) && (!listEl || !visible(listEl)) && Date.now() - tipExpandedAt > 2000) {
       const label = text(tip);
       if (label && label.length <= 120) return { el: tip, target: tip, label, href: '', expandOnly: true };
     }
@@ -873,6 +885,10 @@
       if (!ENTRY_INCLUDE.test(label)) return null;
       if (el.closest(ENTRY_NAV)) return null;
       const target = pick(el);
+      // 外层点击目标可能包含被拆开的否定/老师端文案，必须按完整目标文本再校验一次。
+      const targetLabel = target === el ? label : text(target);
+      if (!targetLabel || targetLabel.length > 120) return null;
+      if (ENTRY_TEACHER.test(targetLabel) || ENTRY_DENY.test(targetLabel)) return null;
       const href = target.getAttribute('href') || '';
       if (target.tagName === 'A' && !/\/lesson\//.test(href)) return null;
       return { el, target, label, href };
@@ -906,7 +922,21 @@
     return tryList(candidates);
   }
 
-  async function watchClassEntry() {
+  // 未命中（或命中但退避中）时按 entryRefresh 间隔整页刷新列表；焦点在面板上时跳过。
+  function maybeRefreshClassList(now) {
+    if (document.activeElement === host) return false;
+    const last = Number(GM_getValue('classListRefreshAt', 0)) || 0;
+    if (cfg.entryRefresh > 0 && now - last >= cfg.entryRefresh * 1000) {
+      try { GM_setValue('classListRefreshAt', now); }
+      catch { report('刷新时间戳落盘失败，跳过本次刷新', 'ERROR'); return true; }
+      report('未检测到开课入口，自动刷新页面拉取最新课程列表', 'INFO');
+      location.reload();
+      return true;
+    }
+    return false;
+  }
+
+  function watchClassEntry() {
     if (!cfg.enabled || !cfg.baseUrl || !cfg.model || busy) return;
     if (!isClassListPage()) return;
     const now = Date.now();
@@ -915,17 +945,8 @@
     if (!hit) {
       // 列表是服务端渲染，开课入口不会自行出现在当前 DOM 里；
       // 到刷新间隔时整页刷新，让服务端重新返回最新课程列表。
-      // 仅在焦点落在面板上（正在面板里操作）时跳过，避免清掉未保存输入；
-      // 面板打开但焦点在页面时照常刷新，不漏开课。
       // 计时基准由页面启动时重置为就绪时刻，间隔内不会再次刷新。
-      if (document.activeElement === host) return;
-      const last = Number(GM_getValue('classListRefreshAt', 0)) || 0;
-      if (cfg.entryRefresh > 0 && now - last >= cfg.entryRefresh * 1000) {
-        try { GM_setValue('classListRefreshAt', now); }
-        catch { report('刷新时间戳落盘失败，跳过本次刷新', 'ERROR'); return; }
-        report('未检测到开课入口，自动刷新页面拉取最新课程列表', 'INFO');
-        location.reload();
-      }
+      maybeRefreshClassList(now);
       return;
     }
     if (hit.expandOnly) {
@@ -934,7 +955,7 @@
       try { hit.target.click(); } catch {}
       return;
     }
-    const key = hit.href || hit.label;
+    const key = hit.key || hit.href || hit.label;
     const today = new Date().toLocaleDateString('sv-SE');
     let days = [], bucket = null;
     if (cfg.dedupe !== 'off') {
@@ -944,6 +965,9 @@
       if (bucket.keys.includes(key)) return;
     }
     if (!hit.target.isConnected) return;
+    // 连续点击未捕获到跳转地址时退避：达上限后暂停重试并让出刷新机会，避免每 1.2 秒死循环点击。
+    const fail = entryFailures.get(key);
+    if (fail && fail.count >= ENTRY_FAIL_LIMIT && now < fail.until) { maybeRefreshClassList(now); return; }
     busy = true;
     record('INFO', `检测到开课：${hit.label.slice(0, 80)}，正在进入`, '开课');
     // 雨课堂横幅点击走 openFullscreen 的 window.open：合成点击没有用户手势，
@@ -953,29 +977,42 @@
     const realOpen = pageWin.open;
     let openedUrl = '';
     pageWin.open = (url) => { openedUrl = String(url || ''); return null; };
+    let clickError = null;
     try { hit.target.click(); }
-    catch (e) {
-      pageWin.open = realOpen;
+    catch (e) { clickError = e; }
+    finally { pageWin.open = realOpen; }
+    if (clickError) {
       busy = false;
-      record('ERROR', `进入课堂点击失败：${e.message}`, '开课');
+      record('ERROR', `进入课堂点击失败：${clickError.message}`, '开课');
       return;
     }
-    pageWin.open = realOpen;
-    if (!openedUrl) {
-      // 没拿到跳转 URL 说明点击没触发进入（横幅结构变了或事件没挂上）：
-      // 不记冷却、不记去重，下次心跳还能再试，避免当天这节课被误标已进入。
+    if (!openedUrl || !/^https:\/\/changjiang\.yuketang\.cn\//.test(openedUrl)) {
+      // 没拿到合法跳转地址（结构变了/事件没挂上/被页面其它 open 干扰）：
+      // 不记冷却、不记去重，但计数并退避，避免死循环；达上限后允许列表自动刷新。
+      const prev = entryFailures.get(key);
+      const count = (prev ? prev.count : 0) + 1;
+      entryFailures.set(key, { count, until: now + ENTRY_FAIL_BACKOFF_MS });
       busy = false;
-      record('WARN', '已点击开课横幅但未捕获进入地址，稍后重试', '开课');
+      if (count === 1 || count % ENTRY_FAIL_LIMIT === 0) {
+        record('WARN', `已点击开课横幅但未捕获有效进入地址（第 ${count} 次），稍后重试`, '开课');
+      }
       return;
     }
+    entryFailures.delete(key);
     record('INFO', `进入课堂：${openedUrl.slice(0, 120)}`, '开课');
-    location.href = openedUrl;
-    // 点击成功后才落 cooldown 与当天去重：失败不该让这个入口当天再也进不去。
-    GM_setValue('classEntryCooldownAt', now + cfg.cooldown * 1000);
-    if (cfg.dedupe !== 'off') {
-      if (!days.includes(bucket)) days.push(bucket);
-      bucket.keys.push(key);
-      GM_setValue('enteredClassDays', days.filter(d => d && d.date === today).slice(-7));
+    // 先落盘冷却与去重再导航：导航是同步赋值，但落盘放在 try 内保证异常时能回滚 busy。
+    try {
+      GM_setValue('classEntryCooldownAt', now + cfg.cooldown * 1000);
+      if (cfg.dedupe !== 'off') {
+        if (!days.includes(bucket)) days.push(bucket);
+        bucket.keys.push(key);
+        GM_setValue('enteredClassDays', days.filter(d => d && d.date === today).slice(-7));
+      }
+      location.href = openedUrl;
+    } catch (e) {
+      busy = false;
+      record('ERROR', `进入课堂跳转失败：${e.message}`, '开课');
+      return;
     }
     setTimeout(() => { busy = false; }, 5000);
   }
@@ -984,40 +1021,47 @@
   // 下课后自动返回「我听的课」：lessonfinished 是课堂页 WebSocket 下发的可靠信号，
   // 同时页面会显示「下课啦！」/「课程已结束」，以及 50004 跳转 /v/index/lessonend。
   const LIST_URL = 'https://changjiang.yuketang.cn/v2/web/index';
-  let classEnded = false, exitArmedAt = 0, wsWrapped = null;
+  let classEnded = false, exitArmedAt = 0, classEndPath = '';
+  const wsHooked = new WeakSet();
   const isClassEnded = () => {
     if (classEnded) return true;
-    if (/\/lessonend\b/.test(location.pathname)) return true;
-    // 页面 DOM 兜底：课堂动态里的「下课啦！」消息或投稿按钮变成「课程已结束」。
-    return all('.timeline__msg').some(el => /下课啦|课程已结束/.test(text(el)));
+    if (isLessonEndPage()) return true;
+    // 页面 DOM 兜底：只检查最近 3 条可见课堂动态，避免历史消息里的旧「下课啦」误报。
+    return [...document.querySelectorAll('.timeline__msg')].filter(visible).slice(-3).some(el => /下课啦|课程已结束/.test(text(el)));
   };
+  // 路由或页面切换后重置下课状态，避免上一节课的残留把新课堂立即踢回列表。
+  function resetClassEndIfPathChanged() {
+    if (classEndPath === location.pathname) return;
+    classEndPath = location.pathname;
+    classEnded = false;
+    exitArmedAt = 0;
+  }
   function hookSocket() {
-    // 课堂页把 WebSocket 挂在页面 window.socket 上；包装 onmessage 监听 lessonfinished。
-    // 页面在 socket.onopen 里会重新给 onmessage 赋值，所以每次心跳检查并重新包装。
+    // 课堂页把 WebSocket 挂在页面 window.socket 上；用 addEventListener 监听 message，
+    // 不依赖 onmessage 属性（页面 onopen 重设 onmessage 也不会影响；重连新 socket 由 WeakSet 重新挂钩）。
     const pageWin = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     const sock = pageWin.socket;
-    if (!sock) return;
-    const handler = sock.onmessage;
-    if (typeof handler !== 'function' || handler === wsWrapped) return;
-    wsWrapped = function (event) {
+    if (!sock || typeof sock.addEventListener !== 'function' || wsHooked.has(sock)) return;
+    wsHooked.add(sock);
+    sock.addEventListener('message', (event) => {
       try {
         const data = event && event.data ? JSON.parse(event.data) : null;
-        if (data && data.op === 'lessonfinished') { classEnded = true; record('INFO', '检测到老师下课（lessonfinished）', '开课'); }
+        if (data && data.op === 'lessonfinished') { classEnded = true; record('INFO', '检测到老师下课（lessonfinished）', '下课'); }
       } catch {}
-      return handler.call(this, event);
-    };
-    sock.onmessage = wsWrapped;
+    });
   }
   function watchClassEnd() {
     if (cfg.autoExit === 'off' || !cfg.enabled) return;
+    if (location.hostname !== 'changjiang.yuketang.cn') return;
     if (!isLessonPage() && !isLessonEndPage()) return;
+    resetClassEndIfPathChanged();
     if (!classEnded) hookSocket();
-    if (!isClassEnded()) return;
+    if (!isClassEnded()) { exitArmedAt = 0; return; }
     // 下课信号可能先于页面渲染，稍等再退，避免把刚触发的结束提示吞掉。
-    if (!exitArmedAt) { exitArmedAt = Date.now(); record('INFO', '检测到下课，准备返回我听的课列表', '开课'); return; }
+    if (!exitArmedAt) { exitArmedAt = Date.now(); record('INFO', '检测到下课，准备返回我听的课列表', '下课'); return; }
     if (Date.now() - exitArmedAt < 1500) return;
-    if (location.href === LIST_URL) return;
-    record('INFO', '已下课，返回我听的课列表', '开课');
+    if (location.pathname === '/v2/web/index') return;
+    record('INFO', '已下课，返回我听的课列表', '下课');
     location.href = LIST_URL;
   }
   function armLesson() {

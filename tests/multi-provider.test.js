@@ -31,7 +31,8 @@ function joinUrl(baseUrl) {
 const DEFAULTS = {
   configVersion: 2, enabled: false, key: '', keys: {}, provider: 'deepseek',
   baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', minSeconds: 15,
-  cooldown: 60, dedupe: 'on', root: '', question: '', option: '', blank: '', submit: ''
+  cooldown: 60, dedupe: 'on', entryRefresh: 10, autoExit: 'on',
+  root: '', question: '', option: '', blank: '', submit: ''
 };
 const clampSeconds = value => Math.max(0, Math.min(600, Math.floor(Number(value) || 0)));
 function migrateConfig(raw) {
@@ -45,7 +46,9 @@ function migrateConfig(raw) {
   next.key = next.keys[next.baseUrl] || next.key || '';
   next.minSeconds = clampSeconds(next.minSeconds);
   next.cooldown = clampSeconds(next.cooldown);
+  next.entryRefresh = clampSeconds(next.entryRefresh);
   next.dedupe = next.dedupe === 'off' ? 'off' : 'on';
+  next.autoExit = next.autoExit === 'off' ? 'off' : 'on';
   next.configVersion = 2;
   return next;
 }
@@ -140,6 +143,13 @@ test('配置迁移会夹紧秒数并规范去重开关', () => {
   assert.strictEqual(c.dedupe, 'off');
   assert.strictEqual(migrateConfig(null).model, 'deepseek-flash');
   assert.strictEqual(migrateConfig([]).provider, 'deepseek');
+  // 旧配置缺 entryRefresh/autoExit 时由 defaults 补默认值并归一化
+  const legacy = migrateConfig({ cooldown: 30 });
+  assert.strictEqual(legacy.entryRefresh, 10);
+  assert.strictEqual(legacy.autoExit, 'on');
+  assert.strictEqual(migrateConfig({ autoExit: 'off', entryRefresh: 9999 }).autoExit, 'off');
+  assert.strictEqual(migrateConfig({ entryRefresh: 9999 }).entryRefresh, 600);
+  assert.strictEqual(migrateConfig({ autoExit: 'weird' }).autoExit, 'on');
 });
 
 test('导出配置不含密钥，导入不覆盖本机密钥表', () => {

@@ -71,11 +71,15 @@ test('下课后自动返回我听的课：监听 lessonfinished 与 DOM 兜底',
   assert.ok(end < dom && dom < hook && hook < ws && ws < watch, '下课判定、socket 钩子须在自动返回逻辑前定义');
   assert.ok(listUrl < back, '返回目标须为列表页 URL');
   assert.match(code, /if \(cfg\.autoExit === 'off' \|\| !cfg\.enabled\) return;/);
-  assert.match(code, /\/\\\/lessonend\\b\/\.test\(location\.pathname\)/);
+  assert.match(code, /if \(location\.hostname !== 'changjiang\.yuketang\.cn'\) return;/, '只在长江雨课堂启用自动返回');
   assert.match(code, /if \(isLessonPage\(\)\) \{ armLesson\(\); watchClassEnd\(\); \}/);
   assert.match(code, /else if \(isLessonEndPage\(\)\) watchClassEnd\(\);/);
-  assert.match(code, /@match\s+https:\/\/changjiang\.yuketang\.cn\/v\/index\/lessonend\*/);
-  assert.match(code, /handler === wsWrapped/, '须识别已包装的 onmessage，避免重复包装');
+  assert.match(code, /@match\s+https:\/\/changjiang\.yuketang\.cn\/v\/index\/lessonend\n/, '@match 精确匹配 lessonend 页');
+  assert.match(code, /wsHooked\.has\(sock\)/, '用 WeakSet 防止同一 socket 重复挂钩');
+  assert.match(code, /sock\.addEventListener\('message'/, '用 addEventListener 监听，不依赖 onmessage 属性');
+  assert.match(code, /function resetClassEndIfPathChanged\(\)/, '路由切换后须重置下课状态');
+  assert.match(code, /if \(classEndPath === location\.pathname\) return;/, '按 pathname 变化重置');
+  assert.match(code, /if \(!isClassEnded\(\)\) \{ exitArmedAt = 0; return; \}/, '信号消失须清空退出缓冲');
 });
 
 test('场景守卫：scan 与 schedule 入口都检查 lesson 页', () => {
@@ -111,13 +115,19 @@ test('检测规则：允许信号、老师端排除、否定上下文、href 校
   assert.strictEqual(mirrorMatch('历史回放', '/v2/lesson/1'), false, '回放必须排除');
 });
 
-test('「我听的课」tab 激活判定：仅当明确激活的是别的 tab 才跳过，找不到激活态时继续检测', () => {
+test('「我听的课」tab 激活判定：只认真实 tab item，未激活或激活别的 tab 时保守跳过', () => {
   const fn = indexOf('function matchClassEntry(');
-  const tabCheck = indexOf('if (mine && activeTab && activeTab !== mine');
-  assert.ok(fn < tabCheck, 'tab 激活检查必须在 matchClassEntry 内');
+  const tabs = indexOf("const tabs = all('[role=\"tab\"],.el-tabs__item,.ant-tabs-tab', scope);");
+  const tabCheck = indexOf('if (mine) {');
+  assert.ok(fn < tabs && tabs < tabCheck, 'tab 选择器与激活判定必须在 matchClassEntry 内');
   assert.match(code, /我听的课/);
   assert.match(code, /is-active|aria-selected|'active'/, '需识别 Element UI 的 is-active 等激活样式');
   assert.match(code, /const activeTab = tabs\.find\(activeOf\)/);
+  assert.ok(!/\[class\*="tab"\]/.test(code.split('\n').find(l => l.includes('const tabs = all(')) || ''), '不得用 [class*="tab"] 匹配容器');
+  assert.ok(!/querySelector\('\.active,\.is-active'\)/.test(code.slice(fn, fn + 1200)), 'activeOf 只看元素自身，不把容器当激活');
+  assert.match(code, /if \(!activeOf\(mine\)\) return null;/, '我听的课未激活必须跳过');
+  assert.match(code, /if \(activeTab && activeTab !== mine\) return null;/, '激活的是别的 tab 必须跳过');
+  assert.match(code, /\/\^\\s\*我教的课\/\.test\(text\(activeTab\)\)/, '找不到我听的课时，明确激活我教的课也跳过');
 });
 
 test('开课入口文本兜底：候选选择器未命中时按文本节点找最内层可见元素', () => {
@@ -140,8 +150,9 @@ test('cooldown 与去重只在点击成功后落盘', () => {
   const persistDedupe = indexOf("GM_setValue('enteredClassDays', days.filter(d => d && d.date === today).slice(-7))");
   assert.ok(click < persistCooldown, 'cooldown 必须在点击成功后落盘');
   assert.ok(click < persistDedupe, '去重标记必须在点击成功后落盘');
-  assert.match(code, /catch \(e\) \{\s*pageWin\.open = realOpen;\s*busy = false;/, '点击失败必须恢复 window.open、回滚 busy 且不落盘');
-  const watchdog = indexOf('async function watchClassEntry()');
+  assert.match(code, /finally \{ pageWin\.open = realOpen; \}/, '无论点击是否抛错都必须恢复 window.open');
+  assert.match(code, /if \(clickError\) \{\s*busy = false;/, '点击失败必须回滚 busy 且不落盘');
+  const watchdog = indexOf('function watchClassEntry()');
   assert.ok(watchdog < persistCooldown, '落盘必须在 watchdog 内');
   assert.match(code, /if \(now < \(Number\(GM_getValue\('classEntryCooldownAt', 0\)\) \|\| 0\)\) return;/);
 });
@@ -152,9 +163,15 @@ test('雨课堂 v2 开课横幅按结构匹配：jump_lesson__bar / lessonlist�
   const items = indexOf("scope.querySelectorAll('.onlesson .onlessonlist .lessonlist')");
   const tip = indexOf("scope.querySelector('.onlesson .tipbar')");
   assert.ok(fn < bars && bars < items && items < tip, '横幅/列表/折叠条识别须在 matchClassEntry 内且按序');
-  assert.match(code, /if \(\/考试\|教\/\.test\(tag\)\) continue;/, '考试与老师端横幅必须排除');
+  assert.match(code, /const barMeta = el => \[\.\.\.el\.querySelectorAll\('\.tag,\.status'\)\]\.map\(text\)\.join\(' '\);/, '须收集全部 tag/status 文本');
+  assert.ok(code.includes("const isTeacherOrExam = tagText => /考试/.test(tagText) || /(?:^|\\s)教(?:\\s|$)/.test(tagText);"), '考试/教 tag 排除规则');
+  assert.match(code, /if \(ENTRY_TEACHER\.test\(label\) \|\| ENTRY_DENY\.test\(label\)\) continue;/, '结构命中也要过老师端/否定词校验');
+  assert.match(code, /const nameEl = bar\.querySelector\('\.name'\);/, '结构命中须取稳定 key（课程名）');
+  assert.match(code, /const nameEl = item\.querySelector\('\.lessonTitle'\);/, '多课列表项须取稳定 key');
+  assert.match(code, /const key = hit\.key \|\| hit\.href \|\| hit\.label;/, '去重 key 优先用稳定 key');
   assert.match(code, /expandOnly: true/);
   assert.match(code, /if \(hit\.expandOnly\) \{/, '折叠条只展开不进入');
+  assert.match(code, /\(!listEl \|\| !visible\(listEl\)\)/, '折叠判断须兼容 v-show 隐藏的列表');
 });
 
 test('点击进入接管页面 unsafeWindow.open 并同页跳转，避免合成点击被弹窗拦截', () => {
@@ -165,28 +182,34 @@ test('点击进入接管页面 unsafeWindow.open 并同页跳转，避免合成�
   const nav = indexOf('location.href = openedUrl;');
   assert.ok(pageWin < realOpen && realOpen < click && click < nav, '接管须在点击前、跳转在点击后');
   assert.match(code, /pageWin\.open = \(url\) => \{ openedUrl = String\(url \|\| ''\); return null; \}/);
-  assert.match(code, /pageWin\.open = realOpen;\s*\n\s*if \(!openedUrl\) \{/, '未捕获进入地址须提前返回，不记冷却与去重');
-  assert.match(code, /已点击开课横幅但未捕获进入地址，稍后重试/);
+  assert.match(code, /if \(!openedUrl \|\| !\/\^https:\\\/\\\/changjiang\\\.yuketang\\\.cn\\\/\/\.test\(openedUrl\)\) \{/, '必须校验跳转地址为长江雨课堂 https');
+  assert.match(code, /已点击开课横幅但未捕获有效进入地址/);
+  assert.match(code, /ENTRY_FAIL_LIMIT/, '未捕获地址须有重试上限/退避');
+  assert.match(code, /entryFailures\.set\(key, \{ count, until: now \+ ENTRY_FAIL_BACKOFF_MS \}\)/, '失败须记录退避时间');
 });
 
 test('未检测到开课入口时按 entryRefresh 间隔整页刷新，落盘与守卫齐全', () => {
   const boot = indexOf('let pageStartAt = Date.now();');
   const bootReset = indexOf("if (refreshLast < pageStartAt) GM_setValue('classListRefreshAt', pageStartAt);");
-  const watch = indexOf('async function watchClassEntry()');
-  const hit = indexOf('const hit = matchClassEntry(document);');
-  const noHit = indexOf('if (!hit) {');
-  const panelSkip = indexOf('if (document.activeElement === host) return;');
+  const refreshFn = indexOf('function maybeRefreshClassList(now) {');
+  const panelSkip = indexOf('if (document.activeElement === host) return false;');
   const persist = indexOf("GM_setValue('classListRefreshAt', now);");
   const reload = indexOf('location.reload();');
+  const watch = indexOf('function watchClassEntry()');
+  const hit = indexOf('const hit = matchClassEntry(document);');
+  const noHit = indexOf('if (!hit) {');
+  const call = code.indexOf('maybeRefreshClassList(now);', noHit);
   const watchdog = indexOf('setInterval(heartbeat, 1200);');
   assert.ok(boot < bootReset, '启动时须以页面就绪时刻重置刷新基准');
-  assert.ok(watch < hit && hit < noHit, '命中判定必须在 watchClassEntry 内');
-  assert.ok(noHit < panelSkip && panelSkip < persist, '面板打开须先跳过刷新，落盘须在刷新决策分支内');
+  assert.ok(refreshFn < panelSkip && panelSkip < persist, '面板焦点跳过须在刷新决策前');
   assert.ok(persist < reload, '落盘时间戳必须先于整页刷新');
+  assert.ok(watch < hit && hit < noHit, '命中判定必须在 watchClassEntry 内');
+  assert.ok(noHit < call, '未命中分支须调用刷新判定');
   assert.ok(reload < watchdog, '刷新逻辑必须在心跳注册之前');
   assert.match(code, /cfg\.entryRefresh > 0 && now - last >= cfg\.entryRefresh \* 1000/);
   assert.match(code, /const last = Number\(GM_getValue\('classListRefreshAt', 0\)\) \|\| 0;/);
-  assert.match(code, /try \{ GM_setValue\('classListRefreshAt', now\); \}\s*\n\s*catch \{ report\('刷新时间戳落盘失败，跳过本次刷新', 'ERROR'\); return; \}/);
+  assert.match(code, /try \{ GM_setValue\('classListRefreshAt', now\); \}\s*\n\s*catch \{ report\('刷新时间戳落盘失败，跳过本次刷新', 'ERROR'\); return true; \}/);
+  assert.match(code, /if \(fail && fail\.count >= ENTRY_FAIL_LIMIT && now < fail\.until\) \{ maybeRefreshClassList\(now\); return; \}/, '退避期间也要允许列表刷新');
 });
 
 test('版本号与发布身份统一为 1.1.0', () => {
