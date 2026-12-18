@@ -125,8 +125,8 @@ test('「我听的课」tab 激活判定：只认真实 tab item，未激活或�
   assert.match(code, /const activeTab = tabs\.find\(activeOf\)/);
   assert.ok(!/\[class\*="tab"\]/.test(code.split('\n').find(l => l.includes('const tabs = all(')) || ''), '不得用 [class*="tab"] 匹配容器');
   assert.ok(!/querySelector\('\.active,\.is-active'\)/.test(code.slice(fn, fn + 1200)), 'activeOf 只看元素自身，不把容器当激活');
-  assert.match(code, /if \(!activeOf\(mine\)\) return null;/, '我听的课未激活必须跳过');
-  assert.match(code, /if \(activeTab && activeTab !== mine\) return null;/, '激活的是别的 tab 必须跳过');
+  assert.match(code, /if \(!activeOf\(mine\) \|\| \(activeTab && activeTab !== mine\)\) \{/, '我听的课未激活或激活别的 tab 必须跳过');
+  assert.match(code, /跳过开课检测：「我听的课」tab 未激活/, 'tab 未激活跳过须记节流日志便于线上确认');
   assert.match(code, /\/\^\\s\*我教的课\/\.test\(text\(activeTab\)\)/, '找不到我听的课时，明确激活我教的课也跳过');
 });
 

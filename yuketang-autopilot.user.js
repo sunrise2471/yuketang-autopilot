@@ -822,6 +822,7 @@
   const ENTRY_DENY = /(?:如何|怎么|帮助|说明|指南|教程|回放|历史|已结束|往期)/;
   const ENTRY_NAV = 'nav,[role="tablist"],[role="navigation"]';
   let tipExpandedAt = 0;
+  let tabSkipLoggedAt = 0;
   // 同一入口连续点击但未捕获到跳转地址的次数：达到上限后短暂冷却并允许刷新，避免死循环。
   const entryFailures = new Map();
   const ENTRY_FAIL_LIMIT = 3;
@@ -838,8 +839,13 @@
     const activeTab = tabs.find(activeOf);
     if (mine) {
       // 「我听的课」tab 自身未激活（如「我教的课」激活或激活样式识别失败）时保守跳过，避免老师端误点。
-      if (!activeOf(mine)) return null;
-      if (activeTab && activeTab !== mine) return null;
+      if (!activeOf(mine) || (activeTab && activeTab !== mine)) {
+        if (Date.now() - tabSkipLoggedAt > 60000) {
+          tabSkipLoggedAt = Date.now();
+          record('INFO', `跳过开课检测：「我听的课」tab 未激活（当前激活：${activeTab ? text(activeTab).slice(0, 40) : '未识别'}）`, '开课');
+        }
+        return null;
+      }
     } else if (activeTab && /^\s*我教的课/.test(text(activeTab))) {
       return null;
     }
