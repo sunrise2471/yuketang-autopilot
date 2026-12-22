@@ -212,12 +212,22 @@ test('未检测到开课入口时按 entryRefresh 间隔整页刷新，落盘与
   assert.match(code, /if \(fail && fail\.count >= ENTRY_FAIL_LIMIT && now < fail\.until\) \{ maybeRefreshClassList\(now\); return; \}/, '退避期间也要允许列表刷新');
 });
 
-test('版本号与发布身份统一为 1.1.0', () => {
-  assert.match(code, /@version\s+1\.1\.0/);
-  assert.match(code, /const VERSION = '1\.1\.0';/);
-  assert.match(code, /class="ver">v1\.1\.0</);
+test('下课后返回列表前清除页面 onbeforeunload，避免浏览器原生退出确认', () => {
+  const watch = indexOf('function watchClassEnd() {');
+  const record = indexOf("record('INFO', '已下课，返回我听的课列表', '下课');");
+  const clear = indexOf('pageWin.onbeforeunload = null;');
+  const nav = indexOf('location.href = LIST_URL;');
+  assert.ok(watch < record && record < clear && clear < nav, '必须先清 onbeforeunload 再跳转');
+  assert.match(code, /pageWin\.onbeforeunload = null;/);
+  assert.match(code, /if \(pageWin !== window\) window\.onbeforeunload = null;/, '沙箱侧也需清一次');
+});
+
+test('版本号与发布身份统一为 1.1.1', () => {
+  assert.match(code, /@version\s+1\.1\.1/);
+  assert.match(code, /const VERSION = '1\.1\.1';/);
+  assert.match(code, /class="ver">v1\.1\.1</);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '1.1.0', 'package.json 版本必须与 userscript 一致');
+  assert.strictEqual(pkg.version, '1.1.1', 'package.json 版本必须与 userscript 一致');
   assert.match(code, /@name\s+雨课堂自动作答 · 多模型版/);
   assert.match(code, /@namespace\s+https:\/\/github\.com\/sunrise2471\/yuketang-autopilot/);
   assert.match(code, /@author\s+sunrise2471/);
