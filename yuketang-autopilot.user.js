@@ -1075,7 +1075,10 @@
       const pageWin = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
       pageWin.onbeforeunload = null;
       if (pageWin !== window) window.onbeforeunload = null;
-    } catch {}
+    } catch (e) {
+      // 清除失败仍继续跳转；日志自身失败也不能阻断返回列表。
+      try { record('WARN', `清除退出拦截失败：${e && e.message ? e.message : String(e)}`, '下课'); } catch {}
+    }
     location.href = LIST_URL;
   }
   function armLesson() {

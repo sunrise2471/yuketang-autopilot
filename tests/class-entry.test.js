@@ -220,6 +220,7 @@ test('下课后返回列表前清除页面 onbeforeunload，避免浏览器原�
   assert.ok(watch < record && record < clear && clear < nav, '必须先清 onbeforeunload 再跳转');
   assert.match(code, /pageWin\.onbeforeunload = null;/);
   assert.match(code, /if \(pageWin !== window\) window\.onbeforeunload = null;/, '沙箱侧也需清一次');
+  assert.match(code, /record\('WARN', `清除退出拦截失败：/, '清除失败须记 WARN 便于排查');
 });
 
 test('版本号与发布身份统一为 1.1.1', () => {
